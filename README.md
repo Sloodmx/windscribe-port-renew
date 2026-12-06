@@ -35,16 +35,10 @@ services:
     container_name: windscribe-port-renew
     restart: unless-stopped
     ports:
-      - "8787:8787"                # web UI
+      - "8787:8787"                  # web UI
     volumes:
-      - ./data:/data
+      - ./data:/data                 # settings and state
     environment:
-      - MODE=check                   # check -> once -> loop
-      - WS_AUTH_HASH=${WS_AUTH_HASH}
-      - GLUETUN_URL=${GLUETUN_URL}
-      - GLUETUN_API_KEY=${GLUETUN_API_KEY}
-      - QBIT_URL=${QBIT_URL}
-      - QBIT_API_KEY=${QBIT_API_KEY}
       - WEBUI_PASSWORD=${WEBUI_PASSWORD}
       - TZ=${TZ:-UTC}
 ```
@@ -52,31 +46,42 @@ services:
 `.env` (next to `docker-compose.yml`):
 
 ```env
-WS_AUTH_HASH=your_session_auth_hash
-GLUETUN_URL=http://gluetun:8000
-GLUETUN_API_KEY=your_gluetun_api_key
-QBIT_URL=http://gluetun:8080
-QBIT_API_KEY=your_qbittorrent_api_key
 WEBUI_PASSWORD=choose_a_password
 TZ=UTC
 ```
-
-`gluetun` only resolves if this container shares a Docker network with Gluetun (same Compose project, or a shared external network). Otherwise use the host IP and published ports, e.g. `http://<host-ip>:8000`.
 
 Then:
 
 ```sh
 docker compose up -d
-docker logs -f windscribe-port-renew
 ```
 
-Start with `MODE=check` (read-only), then `once`, then `loop`. You can also switch the mode from the web UI.
+Open `http://<host>:8787`, fill in the session auth hash, the Gluetun and qBittorrent URLs and API keys, and save. It starts in `check` mode (read-only): once the status looks right, switch the mode to `loop` and save again.
+
+For the URLs, `http://gluetun:8000` only resolves if this container shares a Docker network with Gluetun (same Compose project, or a shared external network). Otherwise use the host IP and published ports, e.g. `http://<host-ip>:8000`.
+
+#### Configuring with environment variables instead
+
+Every setting can also come from an environment variable (see the table below), e.g. if you prefer to keep everything in Compose:
+
+```yaml
+    environment:
+      - WEBUI_PASSWORD=${WEBUI_PASSWORD}
+      - MODE=loop
+      - WS_AUTH_HASH=${WS_AUTH_HASH}
+      - GLUETUN_URL=http://gluetun:8000
+      - GLUETUN_API_KEY=${GLUETUN_API_KEY}
+      - QBIT_URL=http://gluetun:8080
+      - QBIT_API_KEY=${QBIT_API_KEY}
+```
+
+A value saved in the web UI always wins over the environment variable.
 
 ### Without Compose
 
 ```sh
 docker run -d --name windscribe-port-renew --restart unless-stopped \
-  -p 8787:8787 -v ./data:/data --env-file .env -e MODE=loop \
+  -p 8787:8787 -v ./data:/data -e WEBUI_PASSWORD=choose_a_password \
   ghcr.io/sloodmx/windscribe-port-renew:latest
 ```
 
