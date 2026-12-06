@@ -105,7 +105,7 @@
 <main>
   <header>
     <h1>windscribe-port-renew</h1>
-    <span class="pill" id="mode">—</span>
+    <span class="pill" id="mode">-</span>
     <span class="spacer"></span>
     <button id="check" type="button">Check now</button>
   </header>
@@ -113,14 +113,14 @@
   <section class="overview">
     <div class="port-block">
       <div class="label">Forwarded port</div>
-      <div class="port empty" id="port">—</div>
+      <div class="port empty" id="port">-</div>
       <div class="sub" id="match">Waiting for first check</div>
     </div>
     <dl>
-      <dt>Expires in</dt><dd id="expires">—</dd>
-      <dt>Renewal in</dt><dd id="renew">—</dd>
-      <dt>Next Windscribe check</dt><dd id="next">—</dd>
-      <dt>Last renewed</dt><dd id="renewed">—</dd>
+      <dt>Expires in</dt><dd id="expires">-</dd>
+      <dt>Renewal in</dt><dd id="renew">-</dd>
+      <dt>Next Windscribe check</dt><dd id="next">-</dd>
+      <dt>Last renewed</dt><dd id="renewed">-</dd>
     </dl>
   </section>
 
@@ -159,7 +159,7 @@ let status = null, skew = 0;
 function now() { return Date.now() / 1000 + skew; }
 
 function duration(sec) {
-  if (sec == null) return "—";
+  if (sec == null) return "-";
   if (sec <= 0) return "now";
   const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600),
         m = Math.floor(sec % 3600 / 60), s = Math.floor(sec % 60);
@@ -179,13 +179,13 @@ function ago(ts) {
 }
 
 function dateText(ts) {
-  if (!ts) return "—";
+  if (!ts) return "-";
   return new Date(ts * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
 function setTimer(id, ts) {
   const el = $(id);
-  el.textContent = ts ? duration(ts - now()) : "—";
+  el.textContent = ts ? duration(ts - now()) : "-";
   if (ts) {
     const small = document.createElement("small");
     small.textContent = dateText(ts);
@@ -205,7 +205,7 @@ function tick() {
   setTimer("renew", status.renew_at);
   setTimer("next", status.configured ? status.next_check : null);
   const rn = $("renewed");
-  rn.textContent = status.renewed ? ago(status.renewed) : "—";
+  rn.textContent = status.renewed ? ago(status.renewed) : "-";
   if (status.renewed) { const sm = document.createElement("small"); sm.textContent = dateText(status.renewed); rn.appendChild(sm); }
   setRow("ws", status.windscribe);
   setRow("gt", status.gluetun);
@@ -219,7 +219,7 @@ function render() {
   mode.className = "pill" + (s.mode === "check" ? " warn" : "");
 
   const port = $("port"), match = $("match");
-  port.textContent = s.port ?? "—";
+  port.textContent = s.port ?? "-";
   port.classList.toggle("empty", !s.port);
   match.classList.remove("bad");
   if (!s.configured) match.textContent = "Set the session auth hash below to start";
@@ -227,7 +227,7 @@ function render() {
   else if (s.internal != null && s.internal !== s.port) {
     match.textContent = `Not matching: external ${s.port} → internal ${s.internal}`;
     match.classList.add("bad");
-  } else match.textContent = "Matching — external and internal port are the same";
+  } else match.textContent = "Matching: external and internal port are the same";
 
   const log = $("log");
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 20;

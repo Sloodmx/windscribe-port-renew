@@ -43,7 +43,7 @@ Open `http://<host>:8787`. It shows the forwarded port, time until it expires an
 
 | Variable | Default | Description |
 |---|---|---|
-| `WS_AUTH_HASH` | — | Windscribe `session_auth_hash` (required) |
+| `WS_AUTH_HASH` | | Windscribe `session_auth_hash` (required) |
 | `MODE` | `check` | `check` (read-only), `once`, `loop` |
 | `FORCE_RENEW` | `0` | `1` = force a renewal on the first pass |
 | `RENEW_MARGIN_HOURS` | `24` | Renew this long before expiry |
@@ -51,19 +51,19 @@ Open `http://<host>:8787`. It shows the forwarded port, time until it expires an
 | `CHECK_EVERY_HOURS` | `6` | Max interval between Windscribe API calls |
 | `LOCAL_POLL_SECONDS` | `300` | Gluetun/qBittorrent sync interval |
 | `RETRY_DELAY_MINUTES` | `60` | Back-off after an error |
-| `GLUETUN_URL` / `GLUETUN_API_KEY` | — | Gluetun control server |
+| `GLUETUN_URL` / `GLUETUN_API_KEY` | | Gluetun control server |
 | `GLUETUN_RESTART` | `0` | `1` = restart the VPN after a port change |
-| `QBIT_URL` | — | qBittorrent WebUI |
-| `QBIT_API_KEY` | — | qBittorrent >= 5.2.0 API key (replaces user/pass) |
-| `QBIT_USER` / `QBIT_PASS` | — | qBittorrent login (older versions) |
+| `QBIT_URL` | | qBittorrent WebUI |
+| `QBIT_API_KEY` | | qBittorrent >= 5.2.0 API key (replaces user/pass) |
+| `QBIT_USER` / `QBIT_PASS` | | qBittorrent login (older versions) |
 | `STATE_PATH` | `/data/state.json` | State file |
 | `CONFIG_PATH` | `/data/config.json` | Settings saved from the UI |
 | `WEBUI_PORT` | `8787` | Web UI port, `0` to disable |
-| `WEBUI_PASSWORD` | — | Web UI password (recommended) |
+| `WEBUI_PASSWORD` | | Web UI password (recommended) |
 
 ## Notes
 
-The Windscribe endpoint (`api.windscribe.com/EphPortForwarding`) is undocumented; requests were captured from the browser and the response is parsed heuristically. Never commit your `.env` — `WS_AUTH_HASH` gives access to your Windscribe account.
+The Windscribe endpoint (`api.windscribe.com/EphPortForwarding`) is undocumented; requests were captured from the browser and the response is parsed heuristically. Never commit your `.env`: `WS_AUTH_HASH` gives access to your Windscribe account.
 
 ## License
 

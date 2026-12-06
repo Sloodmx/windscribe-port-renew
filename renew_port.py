@@ -45,10 +45,10 @@ FIELDS = [
      "check = read-only, once = single pass then exit, loop = keep running"),
     ("WS_AUTH_HASH", "secret", "", "Windscribe", "Session auth hash",
      "session_auth_hash from a logged-in windscribe.com session"),
-    ("GLUETUN_URL", "str", "", "Gluetun", "Control server URL", "e.g. http://gluetun:8000 — empty to skip"),
+    ("GLUETUN_URL", "str", "", "Gluetun", "Control server URL", "e.g. http://gluetun:8000; leave empty to skip"),
     ("GLUETUN_API_KEY", "secret", "", "Gluetun", "API key", "Sent as X-API-Key"),
     ("GLUETUN_RESTART", "bool", False, "Gluetun", "Restart VPN after a port change", ""),
-    ("QBIT_URL", "str", "", "qBittorrent", "WebUI URL", "e.g. http://gluetun:8080 — empty to skip"),
+    ("QBIT_URL", "str", "", "qBittorrent", "WebUI URL", "e.g. http://gluetun:8080; leave empty to skip"),
     ("QBIT_API_KEY", "secret", "", "qBittorrent", "API key", "qBittorrent 5.2.0+, replaces username/password"),
     ("QBIT_USER", "str", "", "qBittorrent", "Username", "Older versions only"),
     ("QBIT_PASS", "secret", "", "qBittorrent", "Password", "Older versions only"),
@@ -348,7 +348,7 @@ def guarded(name, fn, port, dry):
         delay = num("RETRY_DELAY_MINUTES", 60)
         log(f"ERREUR {name}: {redact(str(e))} (pause {delay / 60:.0f} min)")
         retry_at[name] = time.time() + delay
-        st.update(ok=False, msg=f"{redact(str(e))} — retrying in {delay / 60:.0f} min", at=time.time())
+        st.update(ok=False, msg=f"{redact(str(e))}, retrying in {delay / 60:.0f} min", at=time.time())
 
 
 # ---------- logique Windscribe ----------
