@@ -5,6 +5,7 @@ Keeps a Windscribe ephemeral port-forward alive and in sync with Gluetun and qBi
 - Renews the Windscribe ephemeral port (matching: external = internal) before it expires (7-day lifetime).
 - Pushes the port to Gluetun (`PUT /v1/portforward`) and qBittorrent (`listen_port`, UPnP off).
 - Re-applies the port locally every few minutes, so it self-heals after a Gluetun or qBittorrent restart.
+- Small web UI: current port, countdowns to expiry and renewal, sync status, and settings.
 - Python stdlib only: runs in `python:3-alpine` with nothing to install.
 
 ## Setup
@@ -29,6 +30,15 @@ docker run -d --name windscribe-port-renew --restart unless-stopped \
 
 Tags: `latest` (main branch), `X.Y.Z` (git tags `vX.Y.Z`), `sha-<commit>`.
 
+## Web UI
+
+Open `http://<host>:8787`. It shows the forwarded port, time until it expires and until the next renewal, the Gluetun / qBittorrent sync status and a recent log. Every setting below can also be edited there.
+
+- Settings saved in the UI are stored in `/data/config.json` and take priority over environment variables.
+- Secrets (auth hash, API keys, password) are never sent back to the browser; leave a field empty to keep its value.
+- Set `WEBUI_PASSWORD` to require a password (HTTP Basic, any username). Don't expose the UI to the internet.
+- With the UI enabled, `MODE=check` keeps running in read-only mode, so you can watch the status before switching to `loop`.
+
 ## Environment variables
 
 | Variable | Default | Description |
@@ -47,6 +57,9 @@ Tags: `latest` (main branch), `X.Y.Z` (git tags `vX.Y.Z`), `sha-<commit>`.
 | `QBIT_API_KEY` | — | qBittorrent >= 5.2.0 API key (replaces user/pass) |
 | `QBIT_USER` / `QBIT_PASS` | — | qBittorrent login (older versions) |
 | `STATE_PATH` | `/data/state.json` | State file |
+| `CONFIG_PATH` | `/data/config.json` | Settings saved from the UI |
+| `WEBUI_PORT` | `8787` | Web UI port, `0` to disable |
+| `WEBUI_PASSWORD` | — | Web UI password (recommended) |
 
 ## Notes
 

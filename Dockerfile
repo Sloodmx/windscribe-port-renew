@@ -10,6 +10,8 @@ ENV PYTHONUNBUFFERED=1 \
 
 WORKDIR /app
 COPY renew_port.py /app/renew_port.py
+COPY web/ /app/web/
 VOLUME /data
+EXPOSE 8787
 
 CMD ["python", "/app/renew_port.py"]

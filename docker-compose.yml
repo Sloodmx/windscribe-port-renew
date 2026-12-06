@@ -3,6 +3,8 @@ services:
     image: ghcr.io/sloodmx/windscribe-port-renew:latest
     container_name: windscribe-port-renew
     restart: unless-stopped
+    ports:
+      - "8787:8787"                # web UI
     volumes:
       - ./data:/data
     environment:
@@ -12,4 +14,5 @@ services:
       - GLUETUN_API_KEY=${GLUETUN_API_KEY}
       - QBIT_URL=${QBIT_URL}
       - QBIT_API_KEY=${QBIT_API_KEY}
+      - WEBUI_PASSWORD=${WEBUI_PASSWORD}
       - TZ=${TZ:-UTC}

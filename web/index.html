@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>windscribe-port-renew</title>
+<style>
+  :root {
+    --bg: #f5f5f3; --surface: #ffffff; --border: #e3e3df; --text: #1b1b1a;
+    --muted: #6d6d68; --faint: #9a9a94; --field: #fbfbfa;
+    --ok: #2e7d4f; --bad: #b42318; --warn: #a15c07; --idle: #a3a39d;
+    --accent: #1b1b1a; --accent-text: #ffffff;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #111112; --surface: #18181a; --border: #2a2a2d; --text: #ececea;
+      --muted: #94948f; --faint: #6a6a66; --field: #141416;
+      --ok: #4caf7a; --bad: #f0645a; --warn: #e0a043; --idle: #5c5c58;
+      --accent: #ececea; --accent-text: #111112;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+  header h1 { font: 600 15px var(--mono); margin: 0; letter-spacing: -0.01em; }
+  .pill {
+    font: 500 12px var(--mono); padding: 2px 8px; border-radius: 4px;
+    border: 1px solid var(--border); color: var(--muted);
+  }
+  .pill.warn { color: var(--warn); border-color: currentColor; }
+  header .spacer { flex: 1; }
+  button {
+    font: inherit; font-weight: 500; cursor: pointer; border-radius: 6px;
+    padding: 7px 14px; white-space: nowrap; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+  }
+  button:hover { border-color: var(--muted); }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+  button:disabled { opacity: .5; cursor: default; }
+
+  section { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 16px; }
+  .section-head {
+    padding: 12px 20px; border-bottom: 1px solid var(--border);
+    font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+  }
+
+  .overview { display: grid; grid-template-columns: 1fr 1.3fr; }
+  .port-block { padding: 24px 20px; border-right: 1px solid var(--border); }
+  .label { font-size: 12px; color: var(--muted); }
+  .port { font: 600 52px/1.1 var(--mono); letter-spacing: -0.03em; margin: 6px 0 8px; }
+  .port.empty { color: var(--faint); }
+  .sub { font-size: 13px; color: var(--muted); }
+  .sub.bad { color: var(--bad); }
+  dl { margin: 0; padding: 12px 20px; display: grid; grid-template-columns: auto 1fr; align-content: center; }
+  dt, dd { padding: 9px 0; border-bottom: 1px solid var(--border); margin: 0; }
+  dt { color: var(--muted); padding-right: 24px; }
+  dd { font-family: var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+  dd small { display: block; font-family: system-ui, sans-serif; font-size: 12px; color: var(--faint); }
+  dl > :nth-last-child(-n+2) { border-bottom: 0; }
+
+  .rows > div { display: grid; grid-template-columns: 130px 1fr auto; gap: 16px; padding: 12px 20px; align-items: center; }
+  .rows > div + div { border-top: 1px solid var(--border); }
+  .name { display: flex; align-items: center; gap: 9px; font-weight: 500; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--idle); flex: none; }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
+  .msg { color: var(--muted); overflow-wrap: anywhere; }
+  .when { font-size: 12px; color: var(--faint); white-space: nowrap; }
+
+  form .group { padding: 4px 20px 8px; }
+  form .group + .group { border-top: 1px solid var(--border); }
+  form h3 { font-size: 13px; font-weight: 600; margin: 14px 0 4px; }
+  .field { display: grid; grid-template-columns: 220px 1fr; gap: 16px; padding: 8px 0; align-items: start; }
+  .field label { padding-top: 7px; }
+  .hint { font-size: 12px; color: var(--faint); margin-top: 4px; }
+  .hint .src { font-family: var(--mono); }
+  input[type=text], input[type=password], input[type=number], select {
+    width: 100%; font: 13px var(--mono); color: var(--text); background: var(--field);
+    border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px;
+  }
+  input:focus, select:focus, button:focus-visible { outline: 2px solid var(--muted); outline-offset: 1px; }
+  input[type=checkbox] { margin: 9px 0 0; width: 16px; height: 16px; accent-color: var(--text); }
+  .actions { display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 14px 20px; border-top: 1px solid var(--border); }
+  #save-msg { font-size: 13px; color: var(--muted); }
+  #save-msg.bad { color: var(--bad); }
+
+  details summary { padding: 12px 20px; cursor: pointer; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  pre { margin: 0; padding: 14px 20px; border-top: 1px solid var(--border); font: 12px/1.6 var(--mono); color: var(--muted); max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+  @media (max-width: 680px) {
+    .overview { grid-template-columns: 1fr; }
+    .port-block { border-right: 0; border-bottom: 1px solid var(--border); }
+    .field { grid-template-columns: 1fr; gap: 4px; }
+    .field label { padding-top: 0; }
+    .rows > div { grid-template-columns: 1fr auto; }
+    .rows .msg { grid-column: 1 / -1; grid-row: 2; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>windscribe-port-renew</h1>
+    <span class="pill" id="mode">—</span>
+    <span class="spacer"></span>
+    <button id="check" type="button">Check now</button>
+  </header>
+
+  <section class="overview">
+    <div class="port-block">
+      <div class="label">Forwarded port</div>
+      <div class="port empty" id="port">—</div>
+      <div class="sub" id="match">Waiting for first check</div>
+    </div>
+    <dl>
+      <dt>Expires in</dt><dd id="expires">—</dd>
+      <dt>Renewal in</dt><dd id="renew">—</dd>
+      <dt>Next Windscribe check</dt><dd id="next">—</dd>
+      <dt>Last renewed</dt><dd id="renewed">—</dd>
+    </dl>
+  </section>
+
+  <section>
+    <div class="section-head">Sync</div>
+    <div class="rows">
+      <div><span class="name"><span class="dot" id="ws-dot"></span>Windscribe</span><span class="msg" id="ws-msg"></span><span class="when" id="ws-when"></span></div>
+      <div><span class="name"><span class="dot" id="gt-dot"></span>Gluetun</span><span class="msg" id="gt-msg"></span><span class="when" id="gt-when"></span></div>
+      <div><span class="name"><span class="dot" id="qb-dot"></span>qBittorrent</span><span class="msg" id="qb-msg"></span><span class="when" id="qb-when"></span></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head">Settings</div>
+    <form id="settings" autocomplete="off">
+      <div id="fields"></div>
+      <div class="actions">
+        <span id="save-msg">Saved settings take priority over environment variables.</span>
+        <button class="primary" type="submit">Save</button>
+      </div>
+    </form>
+  </section>
+
+  <section>
+    <details>
+      <summary>Recent log</summary>
+      <pre id="log"></pre>
+    </details>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let status = null, skew = 0;
+
+function now() { return Date.now() / 1000 + skew; }
+
+function duration(sec) {
+  if (sec == null) return "—";
+  if (sec <= 0) return "now";
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600),
+        m = Math.floor(sec % 3600 / 60), s = Math.floor(sec % 60);
+  const p = (n) => String(n).padStart(2, "0");
+  if (d) return `${d}d ${p(h)}h ${p(m)}m`;
+  if (h) return `${h}h ${p(m)}m`;
+  return `${m}m ${p(s)}s`;
+}
+
+function ago(ts) {
+  if (!ts) return "";
+  const s = now() - ts;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return `${Math.floor(s / 86400)} d ago`;
+}
+
+function dateText(ts) {
+  if (!ts) return "—";
+  return new Date(ts * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function setTimer(id, ts) {
+  const el = $(id);
+  el.textContent = ts ? duration(ts - now()) : "—";
+  if (ts) {
+    const small = document.createElement("small");
+    small.textContent = dateText(ts);
+    el.appendChild(small);
+  }
+}
+
+function setRow(prefix, st) {
+  $(prefix + "-dot").className = "dot" + (st.ok === true ? " ok" : st.ok === false ? " bad" : "");
+  $(prefix + "-msg").textContent = st.msg || "";
+  $(prefix + "-when").textContent = ago(st.at);
+}
+
+function tick() {
+  if (!status) return;
+  setTimer("expires", status.expires);
+  setTimer("renew", status.renew_at);
+  setTimer("next", status.configured ? status.next_check : null);
+  const rn = $("renewed");
+  rn.textContent = status.renewed ? ago(status.renewed) : "—";
+  if (status.renewed) { const sm = document.createElement("small"); sm.textContent = dateText(status.renewed); rn.appendChild(sm); }
+  setRow("ws", status.windscribe);
+  setRow("gt", status.gluetun);
+  setRow("qb", status.qbit);
+}
+
+function render() {
+  const s = status;
+  const mode = $("mode");
+  mode.textContent = s.mode === "check" ? "check · read-only" : s.mode;
+  mode.className = "pill" + (s.mode === "check" ? " warn" : "");
+
+  const port = $("port"), match = $("match");
+  port.textContent = s.port ?? "—";
+  port.classList.toggle("empty", !s.port);
+  match.classList.remove("bad");
+  if (!s.configured) match.textContent = "Set the session auth hash below to start";
+  else if (!s.port) match.textContent = s.last_check ? "No active port" : "Waiting for first check";
+  else if (s.internal != null && s.internal !== s.port) {
+    match.textContent = `Not matching: external ${s.port} → internal ${s.internal}`;
+    match.classList.add("bad");
+  } else match.textContent = "Matching — external and internal port are the same";
+
+  const log = $("log");
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 20;
+  log.textContent = s.log.join("\n");
+  if (atBottom) log.scrollTop = log.scrollHeight;
+  tick();
+}
+
+async function api(path, body) {
+  const opt = body === undefined ? {} :
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  return data;
+}
+
+async function refresh() {
+  try {
+    status = await api("/api/status");
+    skew = status.now - Date.now() / 1000;
+    render();
+  } catch (e) { /* keep the last known state on screen */ }
+}
+
+const SOURCE = { saved: "saved here", env: "from environment", default: "default" };
+
+function buildForm(cfg) {
+  const root = $("fields");
+  root.textContent = "";
+  const groups = {};
+  for (const f of cfg.fields) {
+    if (!groups[f.group]) {
+      const g = document.createElement("div");
+      g.className = "group";
+      const h = document.createElement("h3");
+      h.textContent = f.group;
+      g.appendChild(h);
+      root.appendChild(g);
+      groups[f.group] = g;
+    }
+    const row = document.createElement("div");
+    row.className = "field";
+    const label = document.createElement("label");
+    label.htmlFor = "f-" + f.key;
+    label.textContent = f.label;
+    const cell = document.createElement("div");
+    let input;
+    if (f.kind === "choice") {
+      input = document.createElement("select");
+      for (const c of f.choices) {
+        const o = document.createElement("option");
+        o.value = o.textContent = c;
+        input.appendChild(o);
+      }
+      input.value = f.value;
+    } else if (f.kind === "bool") {
+      input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = !!f.value;
+    } else {
+      input = document.createElement("input");
+      input.type = f.kind === "secret" ? "password" : f.kind === "num" ? "number" : "text";
+      if (f.kind === "num") { input.step = "any"; input.min = "0"; }
+      if (f.kind === "secret") input.placeholder = f.set ? "•••••••• (unchanged)" : "Not set";
+      else input.value = f.value ?? "";
+      input.spellcheck = false;
+    }
+    input.id = "f-" + f.key;
+    input.name = f.key;
+    input.dataset.kind = f.kind;
+    cell.appendChild(input);
+    const hint = document.createElement("div");
+    hint.className = "hint";
+    hint.textContent = f.hint ? f.hint + " · " : "";
+    const src = document.createElement("span");
+    src.className = "src";
+    src.textContent = SOURCE[f.source] || "";
+    hint.appendChild(src);
+    cell.appendChild(hint);
+    row.append(label, cell);
+    groups[f.group].appendChild(row);
+  }
+}
+
+$("settings").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const body = {};
+  for (const el of e.target.querySelectorAll("[name]")) {
+    const k = el.dataset.kind;
+    if (k === "bool") body[el.name] = el.checked;
+    else if (k === "secret") { if (el.value) body[el.name] = el.value; }
+    else body[el.name] = el.value;
+  }
+  const msg = $("save-msg"), btn = e.submitter;
+  btn.disabled = true;
+  try {
+    buildForm(await api("/api/config", body));
+    msg.className = ""; msg.textContent = "Saved. Running a check…";
+    setTimeout(refresh, 1500);
+  } catch (err) {
+    msg.className = "bad"; msg.textContent = err.message;
+  } finally { btn.disabled = false; }
+});
+
+$("check").addEventListener("click", async (e) => {
+  e.target.disabled = true;
+  try { await api("/api/check", {}); setTimeout(refresh, 1500); }
+  finally { setTimeout(() => (e.target.disabled = false), 3000); }
+});
+
+api("/api/config").then(buildForm);
+refresh();
+setInterval(refresh, 5000);
+setInterval(tick, 1000);
+</script>
+</body>
+</html>
