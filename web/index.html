@@ -108,6 +108,7 @@
     <span class="pill" id="mode">-</span>
     <span class="spacer"></span>
     <button id="check" type="button">Check now</button>
+    <button id="logout" type="button" hidden>Sign out</button>
   </header>
 
   <section class="overview">
@@ -217,6 +218,7 @@ function render() {
   const mode = $("mode");
   mode.textContent = s.mode === "check" ? "check · read-only" : s.mode;
   mode.className = "pill" + (s.mode === "check" ? " warn" : "");
+  $("logout").hidden = !s.auth;
 
   const port = $("port"), match = $("match");
   port.textContent = s.port ?? "-";
@@ -240,6 +242,7 @@ async function api(path, body) {
   const opt = body === undefined ? {} :
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const r = await fetch(path, opt);
+  if (r.status === 401) { location.replace("/login"); throw new Error("login required"); }
   const data = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
   return data;
@@ -337,6 +340,11 @@ $("check").addEventListener("click", async (e) => {
   e.target.disabled = true;
   try { await api("/api/check", {}); setTimeout(refresh, 1500); }
   finally { setTimeout(() => (e.target.disabled = false), 3000); }
+});
+
+$("logout").addEventListener("click", async () => {
+  try { await api("/api/logout", {}); } catch (e) {}
+  location.replace("/login");
 });
 
 api("/api/config").then(buildForm);

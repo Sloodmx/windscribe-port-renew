@@ -29,13 +29,15 @@ Use a private window so this session is separate from your everyday one: logging
 out or clearing cookies in your normal browser won't kill it. Treat the hash like
 a password; it gives access to your Windscribe account.
 """
-import base64
 import collections
+import hashlib
 import hmac
 import http.cookiejar
+import http.cookies
 import json
 import os
 import re
+import secrets
 import sys
 import threading
 import time
@@ -456,7 +458,61 @@ def public_config():
 
 def public_status():
     return {**STATUS, "now": time.time(), "mode": CFG["MODE"], "configured": bool(CFG["WS_AUTH_HASH"]),
-            "log": list(LOGS)[-60:]}
+            "auth": bool(WEBUI_PASSWORD), "log": list(LOGS)[-60:]}
+
+
+# ---------- login sessions ----------
+# Only a hash of each token is stored, salted with the password: changing
+# WEBUI_PASSWORD logs everyone out. Sessions survive container restarts.
+SESSION_COOKIE = "wpr_session"
+SESSION_TTL = 30 * 86400
+SESSIONS_PATH = os.path.join(os.path.dirname(STATE) or ".", "sessions.json")
+SESSIONS = {}
+SESS_LOCK = threading.Lock()
+FAILS = {}  # client ip -> [failed attempts, locked until]
+MAX_FAILS, LOCKOUT = 5, 300
+
+
+def sess_digest(token):
+    return hashlib.sha256(f"{WEBUI_PASSWORD}:{token}".encode()).hexdigest()
+
+
+def load_sessions():
+    try:
+        with open(SESSIONS_PATH) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    now = time.time()
+    SESSIONS.update({k: v for k, v in data.items() if isinstance(v, (int, float)) and v > now})
+
+
+def save_sessions():
+    try:
+        os.makedirs(os.path.dirname(SESSIONS_PATH) or ".", exist_ok=True)
+        tmp = SESSIONS_PATH + ".tmp"
+        with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump(SESSIONS, f)
+        os.replace(tmp, SESSIONS_PATH)
+    except OSError as e:
+        log(f"Sessions not saved: {e}")
+
+
+def new_session():
+    token = secrets.token_urlsafe(32)
+    now = time.time()
+    with SESS_LOCK:
+        for k in [k for k, v in SESSIONS.items() if v <= now]:
+            del SESSIONS[k]
+        SESSIONS[sess_digest(token)] = now + SESSION_TTL
+        save_sessions()
+    return token
+
+
+def drop_session(token):
+    with SESS_LOCK:
+        if SESSIONS.pop(sess_digest(token), None):
+            save_sessions()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -465,23 +521,24 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def authorized(self):
+    def token(self):
+        try:
+            c = http.cookies.SimpleCookie(self.headers.get("Cookie", ""))
+        except http.cookies.CookieError:
+            return None
+        return c[SESSION_COOKIE].value if SESSION_COOKIE in c else None
+
+    def logged_in(self):
         if not WEBUI_PASSWORD:
             return True
-        h = self.headers.get("Authorization", "")
-        if h.startswith("Basic "):
-            try:
-                pw = base64.b64decode(h[6:]).decode().split(":", 1)[1]
-                if hmac.compare_digest(pw, WEBUI_PASSWORD):
-                    return True
-            except (ValueError, IndexError):
-                pass
-        self.send_response(401)
-        self.send_header("WWW-Authenticate", 'Basic realm="windscribe-port-renew"')
-        self.end_headers()
-        return False
+        tok = self.token()
+        return bool(tok) and SESSIONS.get(sess_digest(tok), 0) > time.time()
 
-    def reply(self, code, payload, ctype="application/json"):
+    def cookie(self, value, max_age):
+        secure = "; Secure" if self.headers.get("X-Forwarded-Proto", "").lower() == "https" else ""
+        return f"{SESSION_COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}"
+
+    def reply(self, code, payload, ctype="application/json", headers=None):
         data = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -489,16 +546,29 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
+    def redirect(self, to):
+        self.reply(303, b"", "text/plain", {"Location": to})
+
+    def page(self, name):
+        with open(os.path.join(WEB_DIR, name), "rb") as f:
+            self.reply(200, f.read(), "text/html; charset=utf-8")
+
     def do_GET(self):
-        if not self.authorized():
-            return
         path = self.path.split("?")[0]
+        if path == "/login":
+            return self.redirect("/") if self.logged_in() else self.page("login.html")
+        if not self.logged_in():
+            if path.startswith("/api/"):
+                return self.reply(401, {"error": "login required"})
+            return self.redirect("/login")
         if path in ("/", "/index.html"):
-            with open(os.path.join(WEB_DIR, "index.html"), "rb") as f:
-                self.reply(200, f.read(), "text/html; charset=utf-8")
+            self.page("index.html")
         elif path == "/api/status":
             self.reply(200, public_status())
         elif path == "/api/config":
@@ -506,9 +576,29 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self.reply(404, {"error": "not found"})
 
+    def login(self, body):
+        if not WEBUI_PASSWORD:
+            return self.reply(200, {"ok": True})
+        ip = self.client_address[0]
+        count, until = FAILS.get(ip, [0, 0.0])
+        if until > time.time():
+            mins = max(1, round((until - time.time()) / 60))
+            return self.reply(429, {"error": f"Too many attempts. Try again in {mins} min."})
+        pw = body.get("password") if isinstance(body, dict) else None
+        if isinstance(pw, str) and hmac.compare_digest(pw.encode(), WEBUI_PASSWORD.encode()):
+            FAILS.pop(ip, None)
+            log(f"Web UI: login from {ip}")
+            return self.reply(200, {"ok": True}, headers={"Set-Cookie": self.cookie(new_session(), SESSION_TTL)})
+        time.sleep(1)
+        count += 1
+        if count >= MAX_FAILS:
+            FAILS[ip] = [0, time.time() + LOCKOUT]
+            log(f"Web UI: {MAX_FAILS} failed logins from {ip}, locked for {LOCKOUT // 60} min")
+            return self.reply(429, {"error": f"Too many attempts. Try again in {LOCKOUT // 60} min."})
+        FAILS[ip] = [count, 0.0]
+        self.reply(401, {"error": "Wrong password"})
+
     def do_POST(self):
-        if not self.authorized():
-            return
         # JSON required: another site cannot send this kind of request without a CORS preflight.
         if not self.headers.get("Content-Type", "").startswith("application/json"):
             return self.reply(415, {"error": "expected application/json"})
@@ -518,7 +608,16 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.reply(400, {"error": "invalid JSON"})
         path = self.path.split("?")[0]
-        if path == "/api/config":
+        if path == "/api/login":
+            return self.login(body)
+        if not self.logged_in():
+            return self.reply(401, {"error": "login required"})
+        if path == "/api/logout":
+            tok = self.token()
+            if tok:
+                drop_session(tok)
+            self.reply(200, {"ok": True}, headers={"Set-Cookie": self.cookie("", 0)})
+        elif path == "/api/config":
             if not isinstance(body, dict):
                 return self.reply(400, {"error": "expected an object"})
             try:
@@ -540,6 +639,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def start_webui():
+    load_sessions()
     srv = ThreadingHTTPServer(("0.0.0.0", WEBUI_PORT), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     log(f"Web UI on port {WEBUI_PORT}" + ("" if WEBUI_PASSWORD else " (no password: setting WEBUI_PASSWORD is recommended)"))

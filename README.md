@@ -93,7 +93,7 @@ Open `http://<host>:8787`. It shows the forwarded port, time until it expires an
 
 - Settings saved in the UI are stored in `/data/config.json` and take priority over environment variables.
 - Secrets (auth hash, API keys, password) are never sent back to the browser; leave a field empty to keep its value.
-- Set `WEBUI_PASSWORD` to require a password (HTTP Basic, any username). Don't expose the UI to the internet.
+- Set `WEBUI_PASSWORD` to protect the UI with a sign-in page. Sessions last 30 days (HttpOnly cookie, stored hashed in `/data/sessions.json`), 5 failed attempts lock sign-in for 5 minutes, and changing the password signs everyone out. Don't expose the UI to the internet.
 - With the UI enabled, `MODE=check` keeps running in read-only mode, so you can watch the status before switching to `loop`.
 
 ## Environment variables
@@ -116,7 +116,7 @@ Open `http://<host>:8787`. It shows the forwarded port, time until it expires an
 | `STATE_PATH` | `/data/state.json` | State file |
 | `CONFIG_PATH` | `/data/config.json` | Settings saved from the UI |
 | `WEBUI_PORT` | `8787` | Web UI port, `0` to disable |
-| `WEBUI_PASSWORD` | | Web UI password (recommended) |
+| `WEBUI_PASSWORD` | | Web UI sign-in password (recommended) |
 
 ## Notes
 
