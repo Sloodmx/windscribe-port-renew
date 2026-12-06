@@ -96,6 +96,21 @@
   #save-msg { font-size: 13px; color: var(--muted); }
   #save-msg.bad { color: var(--bad); }
 
+  dialog {
+    width: min(420px, calc(100% - 40px)); padding: 0; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--surface); color: var(--text); box-shadow: 0 12px 40px rgba(0, 0, 0, .18);
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, .45); }
+  dialog .body { padding: 22px 22px 6px; }
+  dialog h2 { font-size: 16px; font-weight: 600; margin: 0 0 8px; }
+  dialog p { margin: 0 0 10px; color: var(--muted); }
+  dialog p strong { color: var(--text); font-family: var(--mono); font-weight: 600; }
+  dialog .err { color: var(--bad); font-size: 13px; }
+  dialog .err:empty { display: none; }
+  dialog .buttons { display: flex; justify-content: flex-end; gap: 10px; padding: 14px 22px 20px; }
+  button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+  button.danger:hover { opacity: .9; }
+
   details summary { padding: 12px 20px; cursor: pointer; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
   pre { margin: 0; padding: 14px 20px; border-top: 1px solid var(--border); font: 12px/1.6 var(--mono); color: var(--muted); max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 
@@ -116,6 +131,7 @@
     <span class="pill" id="mode">-</span>
     <span class="spacer"></span>
     <button id="check" type="button">Check now</button>
+    <button id="renew-btn" type="button">Renew now</button>
     <button id="logout" type="button" hidden>Sign out</button>
   </header>
 
@@ -169,6 +185,21 @@
 
   </div>
 </main>
+
+<dialog id="renew-dialog" aria-labelledby="renew-title">
+  <form method="dialog">
+    <div class="body">
+      <h2 id="renew-title">Renew the port now?</h2>
+      <p id="renew-text"></p>
+      <p>Gluetun and qBittorrent will be switched to the new port, so connections on the current one will drop. Manual renewal is limited to once every 5 minutes.</p>
+      <p class="err" id="renew-err" role="alert"></p>
+    </div>
+    <div class="buttons">
+      <button value="cancel" type="submit" autofocus>Cancel</button>
+      <button class="danger" id="renew-confirm" type="button">Renew port</button>
+    </div>
+  </form>
+</dialog>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -236,6 +267,10 @@ function render() {
   mode.textContent = s.mode === "check" ? "check · read-only" : s.mode;
   mode.className = "pill" + (s.mode === "check" ? " warn" : "");
   $("logout").hidden = !s.auth;
+  const rb = $("renew-btn");
+  rb.textContent = s.renewing ? "Renewing..." : "Renew now";
+  rb.disabled = s.renewing || s.mode === "check" || !s.configured;
+  rb.title = s.mode === "check" ? "Read-only mode: switch the mode to loop to renew" : "";
 
   const port = $("port"), match = $("match");
   port.textContent = s.port ?? "-";
@@ -356,7 +391,35 @@ $("settings").addEventListener("submit", async (e) => {
 $("check").addEventListener("click", async (e) => {
   e.target.disabled = true;
   try { await api("/api/check", {}); setTimeout(refresh, 1500); }
+  catch (err) { e.target.title = err.message; }
   finally { setTimeout(() => (e.target.disabled = false), 3000); }
+});
+
+$("renew-btn").addEventListener("click", () => {
+  const text = $("renew-text");
+  text.textContent = "";
+  if (status && status.port) {
+    text.append("This deletes port ");
+    const b = document.createElement("strong");
+    b.textContent = status.port;
+    text.append(b, " and requests a new matching port from Windscribe.");
+  } else text.textContent = "This requests a new matching port from Windscribe.";
+  $("renew-err").textContent = "";
+  $("renew-dialog").showModal();
+});
+
+$("renew-confirm").addEventListener("click", async (e) => {
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    await api("/api/renew", {});
+    $("renew-dialog").close();
+    $("renew-btn").textContent = "Renewing...";
+    $("renew-btn").disabled = true;
+    for (const t of [2000, 6000, 10000, 15000]) setTimeout(refresh, t);
+  } catch (err) {
+    $("renew-err").textContent = err.message;
+  } finally { btn.disabled = false; }
 });
 
 $("logout").addEventListener("click", async () => {

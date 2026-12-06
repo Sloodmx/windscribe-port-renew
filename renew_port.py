@@ -160,10 +160,15 @@ STATUS = {
     "windscribe": {"ok": None, "msg": "Waiting for first check", "at": None},
     "gluetun": {"ok": None, "msg": "", "at": None},
     "qbit": {"ok": None, "msg": "", "at": None},
+    "renewing": False,
 }
 retry_at = {"gluetun": 0.0, "qbit": 0.0}
 WAKE = threading.Event()
 CHECK_NOW = threading.Event()
+RENEW_NOW = threading.Event()
+# Minimum seconds between manual actions from the web UI, so Windscribe never gets hammered.
+MANUAL_GAP = {"check": 30, "renew": 300}
+LAST_MANUAL = {"check": 0.0, "renew": 0.0}
 
 
 def log(msg):
@@ -634,7 +639,20 @@ class Handler(BaseHTTPRequestHandler):
             CHECK_NOW.set()
             WAKE.set()
             self.reply(200, public_config())
-        elif path == "/api/check":
+        elif path in ("/api/check", "/api/renew"):
+            action = path.rsplit("/", 1)[1]
+            if not CFG["WS_AUTH_HASH"]:
+                return self.reply(409, {"error": "Set the session auth hash first"})
+            if action == "renew" and CFG["MODE"] == "check":
+                return self.reply(409, {"error": "Read-only mode: switch the mode to loop to renew"})
+            wait = LAST_MANUAL[action] + MANUAL_GAP[action] - time.time()
+            if wait > 0:
+                return self.reply(429, {"error": f"Please wait {int(wait) + 1} s before trying again"})
+            LAST_MANUAL[action] = time.time()
+            if action == "renew":
+                log("Manual renewal requested from the web UI")
+                STATUS["renewing"] = True
+                RENEW_NOW.set()
             CHECK_NOW.set()
             WAKE.set()
             self.reply(202, {"ok": True})
@@ -664,8 +682,13 @@ def main():
             STATUS["windscribe"].update(ok=False, msg="Session auth hash not set", at=None)
         elif time.time() >= next_ws or CHECK_NOW.is_set():
             CHECK_NOW.clear()
+            manual = RENEW_NOW.is_set() and not dry
+            RENEW_NOW.clear()
+            if manual:
+                for k in retry_at:  # push the new port right away
+                    retry_at[k] = 0.0
             try:
-                port, wait = ws_cycle(FORCE and first and not dry, dry)
+                port, wait = ws_cycle((FORCE and first and not dry) or manual, dry)
                 next_ws = time.time() + wait
                 STATUS["windscribe"].update(ok=port is not None,
                                             msg="OK" if port else "No port in response", at=time.time())
@@ -675,6 +698,7 @@ def main():
                 next_ws = time.time() + delay
                 STATUS["windscribe"].update(ok=False, msg=redact(str(e)), at=time.time())
             STATUS["next_check"] = next_ws
+            STATUS["renewing"] = False
             first = False
         if port:  # idempotent: also fixes things after a Gluetun or qBittorrent restart
             guarded("gluetun", ensure_gluetun, port, dry)

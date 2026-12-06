@@ -108,6 +108,7 @@ Open `http://<host>:8787`. The Status tab shows the forwarded port, time until i
 - Settings saved in the UI are stored in `/data/config.json` and take priority over environment variables.
 - Secrets (auth hash, API keys, password) are never sent back to the browser; leave a field empty to keep its value.
 - Set `WEBUI_PASSWORD` to protect the UI with a sign-in page. Sessions last 30 days (HttpOnly cookie, stored hashed in `/data/sessions.json`), 5 failed attempts lock sign-in for 5 minutes, and changing the password signs everyone out. Don't expose the UI to the internet.
+- **Check now** asks Windscribe for the current port; **Renew now** (with a confirmation) deletes the port and requests a new one. To avoid hammering Windscribe, Check now is limited to once every 30 seconds and Renew now to once every 5 minutes, and Renew now is disabled in `check` mode.
 - With the UI enabled, `MODE=check` keeps running in read-only mode, so you can watch the status before switching to `loop`.
 
 ## Environment variables
