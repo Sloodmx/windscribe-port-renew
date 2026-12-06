@@ -9,14 +9,25 @@ Keeps a Windscribe ephemeral port-forward alive and in sync with Gluetun and qBi
 
 ## Setup
 
-1. Copy `.env.example` to `.env` and fill it in.
-2. Put `renew_port.py` in `${WS_RENEW_VOLUME}`.
-3. Start with `MODE=check` (read-only), then `MODE=once`, then `MODE=loop`.
+A multi-arch image (amd64, arm64) is published to `ghcr.io/sloodmx/windscribe-port-renew`.
+
+1. Copy `docker-compose.yml` and `.env.example` (as `.env`), then fill in `.env`.
+2. Start with `MODE=check` (read-only), then `MODE=once`, then `MODE=loop`.
 
 ```sh
 docker compose up -d
-docker logs -f ws-port-renew
+docker logs -f windscribe-port-renew
 ```
+
+Without Compose:
+
+```sh
+docker run -d --name windscribe-port-renew --restart unless-stopped \
+  -v ./data:/data --env-file .env -e MODE=loop \
+  ghcr.io/sloodmx/windscribe-port-renew:latest
+```
+
+Tags: `latest` (main branch), `X.Y.Z` (git tags `vX.Y.Z`), `sha-<commit>`.
 
 ## Environment variables
 

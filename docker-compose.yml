@@ -1,12 +1,10 @@
 services:
-  ws-port-renew:
-    image: python:3-alpine
-    container_name: ws-port-renew
-    restart: "unless-stopped"
-    command: ["python", "-u", "/app/renew_port.py"]
+  windscribe-port-renew:
+    image: ghcr.io/sloodmx/windscribe-port-renew:latest
+    container_name: windscribe-port-renew
+    restart: unless-stopped
     volumes:
-      - ${WS_RENEW_VOLUME}/renew_port.py:/app/renew_port.py:ro
-      - ${WS_RENEW_VOLUME}/data:/data
+      - ./data:/data
     environment:
       - MODE=check                   # check -> once -> loop
       - WS_AUTH_HASH=${WS_AUTH_HASH}
