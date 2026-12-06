@@ -60,6 +60,20 @@ Open `http://<host>:8787`, fill in the session auth hash, the Gluetun and qBitto
 
 For the URLs, `http://gluetun:8000` only resolves if this container shares a Docker network with Gluetun (same Compose project, or a shared external network). Otherwise use the host IP and published ports, e.g. `http://<host-ip>:8000`.
 
+#### Gluetun API key
+
+Recent Gluetun versions protect the control server routes. Give this tool a role in Gluetun's auth config (`/gluetun/auth/config.toml`) that allows the port-forward routes:
+
+```toml
+[[roles]]
+name = "windscribe-port-renew"
+routes = ["GET /v1/portforward", "PUT /v1/portforward"]
+auth = "apikey"
+apikey = "a_long_random_key"
+```
+
+Add `"PUT /v1/vpn/status"` to `routes` if you enable "Restart VPN after a port change". Restart Gluetun after editing this file, then put the same key in the Gluetun API key setting. An `HTTP 401` from Gluetun means the key is missing or wrong, or the route isn't in the role.
+
 #### Configuring with environment variables instead
 
 Every setting can also come from an environment variable (see the table below), e.g. if you prefer to keep everything in Compose:
@@ -89,7 +103,7 @@ Tags: `latest` (main branch), `X.Y.Z` (git tags `vX.Y.Z`), `sha-<commit>`.
 
 ## Web UI
 
-Open `http://<host>:8787`. It shows the forwarded port, time until it expires and until the next renewal, the Gluetun / qBittorrent sync status and a recent log. Every setting below can also be edited there.
+Open `http://<host>:8787`. The Status tab shows the forwarded port, time until it expires and until the next renewal, the Gluetun / qBittorrent sync status and a recent log. Every setting below can be edited in the Settings tab.
 
 - Settings saved in the UI are stored in `/data/config.json` and take priority over environment variables.
 - Secrets (auth hash, API keys, password) are never sent back to the browser; leave a field empty to keep its value.

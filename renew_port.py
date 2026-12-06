@@ -200,7 +200,7 @@ def ws(method, extra=None):
         with urllib.request.urlopen(req, timeout=30) as r:
             txt = r.read().decode(errors="replace")
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"Windscribe {method} HTTP {e.code}: {redact(e.read().decode(errors='replace'))[:300]}")
+        raise RuntimeError(f"Windscribe {method} HTTP {e.code}: {redact(e.read().decode(errors='replace')).strip()[:300]}")
     log(f"Windscribe {method} -> {redact(txt)[:800]}")
     try:
         return json.loads(txt)
@@ -280,7 +280,11 @@ def gt(method, path, payload=None):
         with urllib.request.urlopen(req, timeout=15) as r:
             txt = r.read().decode(errors="replace")
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"Gluetun {method} {path} HTTP {e.code}: {e.read().decode(errors='replace')[:200]}")
+        msg = e.read().decode(errors="replace").strip()[:200]
+        if e.code == 401:
+            msg = ("unauthorized: check the Gluetun API key, and that its role in Gluetun's auth config "
+                   "allows GET /v1/portforward and PUT /v1/portforward")
+        raise RuntimeError(f"Gluetun {method} {path} HTTP {e.code}: {msg}")
     return json.loads(txt) if txt.strip() else {}
 
 

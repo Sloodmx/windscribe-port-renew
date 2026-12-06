@@ -27,7 +27,15 @@
     -webkit-font-smoothing: antialiased;
   }
   main { max-width: 860px; margin: 0 auto; padding: 32px 20px 64px; }
-  header { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+  nav { display: flex; gap: 24px; border-bottom: 1px solid var(--border); margin-bottom: 20px; }
+  nav a {
+    color: var(--muted); text-decoration: none; font-weight: 500; padding: 8px 0 10px;
+    margin-bottom: -1px; border-bottom: 2px solid transparent;
+  }
+  nav a:hover { color: var(--text); }
+  nav a[aria-current=page] { color: var(--text); border-bottom-color: var(--text); }
+  nav a:focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
   header h1 { font: 600 15px var(--mono); margin: 0; letter-spacing: -0.01em; }
   .pill {
     font: 500 12px var(--mono); padding: 2px 8px; border-radius: 4px;
@@ -111,46 +119,55 @@
     <button id="logout" type="button" hidden>Sign out</button>
   </header>
 
-  <section class="overview">
-    <div class="port-block">
-      <div class="label">Forwarded port</div>
-      <div class="port empty" id="port">-</div>
-      <div class="sub" id="match">Waiting for first check</div>
-    </div>
-    <dl>
-      <dt>Expires in</dt><dd id="expires">-</dd>
-      <dt>Renewal in</dt><dd id="renew">-</dd>
-      <dt>Next Windscribe check</dt><dd id="next">-</dd>
-      <dt>Last renewed</dt><dd id="renewed">-</dd>
-    </dl>
-  </section>
+  <nav>
+    <a href="#status" id="tab-status">Status</a>
+    <a href="#settings" id="tab-settings">Settings</a>
+  </nav>
 
-  <section>
-    <div class="section-head">Sync</div>
-    <div class="rows">
-      <div><span class="name"><span class="dot" id="ws-dot"></span>Windscribe</span><span class="msg" id="ws-msg"></span><span class="when" id="ws-when"></span></div>
-      <div><span class="name"><span class="dot" id="gt-dot"></span>Gluetun</span><span class="msg" id="gt-msg"></span><span class="when" id="gt-when"></span></div>
-      <div><span class="name"><span class="dot" id="qb-dot"></span>qBittorrent</span><span class="msg" id="qb-msg"></span><span class="when" id="qb-when"></span></div>
-    </div>
-  </section>
-
-  <section>
-    <div class="section-head">Settings</div>
-    <form id="settings" autocomplete="off">
-      <div id="fields"></div>
-      <div class="actions">
-        <span id="save-msg">Saved settings take priority over environment variables.</span>
-        <button class="primary" type="submit">Save</button>
+  <div id="view-status">
+    <section class="overview">
+      <div class="port-block">
+        <div class="label">Forwarded port</div>
+        <div class="port empty" id="port">-</div>
+        <div class="sub" id="match">Waiting for first check</div>
       </div>
-    </form>
-  </section>
+      <dl>
+        <dt>Expires in</dt><dd id="expires">-</dd>
+        <dt>Renewal in</dt><dd id="renew">-</dd>
+        <dt>Next Windscribe check</dt><dd id="next">-</dd>
+        <dt>Last renewed</dt><dd id="renewed">-</dd>
+      </dl>
+    </section>
 
-  <section>
-    <details>
-      <summary>Recent log</summary>
-      <pre id="log"></pre>
-    </details>
-  </section>
+    <section>
+      <div class="section-head">Sync</div>
+      <div class="rows">
+        <div><span class="name"><span class="dot" id="ws-dot"></span>Windscribe</span><span class="msg" id="ws-msg"></span><span class="when" id="ws-when"></span></div>
+        <div><span class="name"><span class="dot" id="gt-dot"></span>Gluetun</span><span class="msg" id="gt-msg"></span><span class="when" id="gt-when"></span></div>
+        <div><span class="name"><span class="dot" id="qb-dot"></span>qBittorrent</span><span class="msg" id="qb-msg"></span><span class="when" id="qb-when"></span></div>
+      </div>
+    </section>
+
+    <section>
+      <details>
+        <summary>Recent log</summary>
+        <pre id="log"></pre>
+      </details>
+    </section>
+  </div>
+
+  <div id="view-settings" hidden>
+    <section>
+      <form id="settings" autocomplete="off">
+        <div id="fields"></div>
+        <div class="actions">
+          <span id="save-msg">Saved settings take priority over environment variables.</span>
+          <button class="primary" type="submit">Save</button>
+        </div>
+      </form>
+    </section>
+
+  </div>
 </main>
 
 <script>
@@ -346,6 +363,17 @@ $("logout").addEventListener("click", async () => {
   try { await api("/api/logout", {}); } catch (e) {}
   location.replace("/login");
 });
+
+function showView() {
+  const view = location.hash === "#settings" ? "settings" : "status";
+  for (const v of ["status", "settings"]) {
+    $("view-" + v).hidden = v !== view;
+    if (v === view) $("tab-" + v).setAttribute("aria-current", "page");
+    else $("tab-" + v).removeAttribute("aria-current");
+  }
+}
+window.addEventListener("hashchange", showView);
+showView();
 
 api("/api/config").then(buildForm);
 refresh();
