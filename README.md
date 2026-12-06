@@ -12,19 +12,59 @@ Keeps a Windscribe ephemeral port-forward alive and in sync with Gluetun and qBi
 
 A multi-arch image (amd64, arm64) is published to `ghcr.io/sloodmx/windscribe-port-renew`.
 
-1. Copy `docker-compose.yml` and `.env.example` (as `.env`), then fill in `.env`.
-2. Start with `MODE=check` (read-only), then `MODE=once`, then `MODE=loop`.
+### Docker Compose
+
+`docker-compose.yml`:
+
+```yaml
+services:
+  windscribe-port-renew:
+    image: ghcr.io/sloodmx/windscribe-port-renew:latest
+    container_name: windscribe-port-renew
+    restart: unless-stopped
+    ports:
+      - "8787:8787"                # web UI
+    volumes:
+      - ./data:/data
+    environment:
+      - MODE=check                   # check -> once -> loop
+      - WS_AUTH_HASH=${WS_AUTH_HASH}
+      - GLUETUN_URL=${GLUETUN_URL}
+      - GLUETUN_API_KEY=${GLUETUN_API_KEY}
+      - QBIT_URL=${QBIT_URL}
+      - QBIT_API_KEY=${QBIT_API_KEY}
+      - WEBUI_PASSWORD=${WEBUI_PASSWORD}
+      - TZ=${TZ:-UTC}
+```
+
+`.env` (next to `docker-compose.yml`):
+
+```env
+WS_AUTH_HASH=your_session_auth_hash
+GLUETUN_URL=http://gluetun:8000
+GLUETUN_API_KEY=your_gluetun_api_key
+QBIT_URL=http://gluetun:8080
+QBIT_API_KEY=your_qbittorrent_api_key
+WEBUI_PASSWORD=choose_a_password
+TZ=UTC
+```
+
+`gluetun` only resolves if this container shares a Docker network with Gluetun (same Compose project, or a shared external network). Otherwise use the host IP and published ports, e.g. `http://<host-ip>:8000`.
+
+Then:
 
 ```sh
 docker compose up -d
 docker logs -f windscribe-port-renew
 ```
 
-Without Compose:
+Start with `MODE=check` (read-only), then `once`, then `loop`. You can also switch the mode from the web UI.
+
+### Without Compose
 
 ```sh
 docker run -d --name windscribe-port-renew --restart unless-stopped \
-  -v ./data:/data --env-file .env -e MODE=loop \
+  -p 8787:8787 -v ./data:/data --env-file .env -e MODE=loop \
   ghcr.io/sloodmx/windscribe-port-renew:latest
 ```
 
