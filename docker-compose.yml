@@ -1,0 +1,17 @@
+services:
+  ws-port-renew:
+    image: python:3-alpine
+    container_name: ws-port-renew
+    restart: "unless-stopped"
+    command: ["python", "-u", "/app/renew_port.py"]
+    volumes:
+      - ${WS_RENEW_VOLUME}/renew_port.py:/app/renew_port.py:ro
+      - ${WS_RENEW_VOLUME}/data:/data
+    environment:
+      - MODE=check                   # check -> once -> loop
+      - WS_AUTH_HASH=${WS_AUTH_HASH}
+      - GLUETUN_URL=${GLUETUN_URL}
+      - GLUETUN_API_KEY=${GLUETUN_API_KEY}
+      - QBIT_URL=${QBIT_URL}
+      - QBIT_API_KEY=${QBIT_API_KEY}
+      - TZ=${TZ:-UTC}
