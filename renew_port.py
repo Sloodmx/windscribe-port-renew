@@ -1,15 +1,33 @@
-#!/usr/bin/env python3
-"""Renouvelle le port éphémère Windscribe (port « matching »: externe = interne),
-puis garde Gluetun et qBittorrent synchronisés sur ce port.
+"""Renews the Windscribe ephemeral port-forward ("matching" port: external = internal)
+and keeps Gluetun and qBittorrent in sync with it.
 
-- Windscribe: GET / DELETE / POST sur https://api.windscribe.com/EphPortForwarding
-  (requêtes relevées dans le navigateur; le format de la RÉPONSE est lu par heuristique).
-- Gluetun: PUT /v1/portforward {"ports": [N]} (documenté dans le wiki du control server).
-- qBittorrent: API WebUI v2 (listen_port).
-- Interface web optionnelle (WEBUI_PORT): état du port + réglages.
+- Windscribe: GET / DELETE / POST on https://api.windscribe.com/EphPortForwarding
+  (requests captured from the browser; the RESPONSE format is parsed heuristically).
+- Gluetun: PUT /v1/portforward {"ports": [N]} (documented in the control server wiki).
+- qBittorrent: WebUI API v2 (listen_port).
+- Optional web UI (WEBUI_PORT): port status and settings.
 
-Stdlib seulement: tourne dans python:3-alpine sans rien installer.
-Commence TOUJOURS par MODE=check (lecture seule).
+Stdlib only: runs in python:3-alpine with nothing to install.
+ALWAYS start with MODE=check (read-only).
+
+Getting WS_AUTH_HASH
+--------------------
+The script authenticates with your Windscribe web session, so it needs the
+session auth hash of a logged-in windscribe.com session:
+
+1. Open a private / incognito window and log in at https://windscribe.com.
+2. Open the developer tools (F12) and go to the Network tab.
+3. Open the Port Forwarding page of your account (ephemeral port section)
+   and find a request to api.windscribe.com/EphPortForwarding.
+4. Copy the value after "Bearer " in its Authorization header (it is also sent
+   as session_auth_hash in the body of POST / DELETE requests). You can also
+   find the same value in the site's cookies (Application / Storage tab).
+5. Close the private window WITHOUT logging out. Logging out invalidates the
+   session, and the hash stops working.
+
+Use a private window so this session is separate from your everyday one: logging
+out or clearing cookies in your normal browser won't kill it. Treat the hash like
+a password; it gives access to your Windscribe account.
 """
 import base64
 import collections
@@ -29,18 +47,18 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 API = os.getenv("WS_API", "https://api.windscribe.com/EphPortForwarding")
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/157.0.0.0 Safari/537.36"
-FORCE = os.getenv("FORCE_RENEW", "0") == "1"  # forcer un renouvellement au 1er passage
+FORCE = os.getenv("FORCE_RENEW", "0") == "1"  # force a renewal on the first pass
 
 STATE = os.getenv("STATE_PATH", "/data/state.json")
-CONFIG_PATH = os.getenv("CONFIG_PATH", "/data/config.json")  # réglages enregistrés depuis l'interface
-WEBUI_PORT = int(os.getenv("WEBUI_PORT", "8787"))  # 0 = interface désactivée
+CONFIG_PATH = os.getenv("CONFIG_PATH", "/data/config.json")  # settings saved from the web UI
+WEBUI_PORT = int(os.getenv("WEBUI_PORT", "8787"))  # 0 = web UI disabled
 WEBUI_PASSWORD = os.getenv("WEBUI_PASSWORD", "")
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
 
-# ---------- réglages ----------
-# Ordre de priorité: config.json (interface) > variable d'environnement > défaut.
+# ---------- settings ----------
+# Priority: config.json (web UI) > environment variable > default.
 FIELDS = [
-    # clé, type, défaut, groupe, libellé, aide
+    # key, type, default, group, label, hint
     ("MODE", "choice", "check", "General", "Mode",
      "check = read-only, once = single pass then exit, loop = keep running"),
     ("WS_AUTH_HASH", "secret", "", "Windscribe", "Session auth hash",
@@ -99,7 +117,7 @@ def load_config():
 
 
 def save_config(changes):
-    """Valide puis fusionne dans config.json. Un secret vide = inchangé."""
+    """Validate and merge into config.json. An empty secret means unchanged."""
     kinds = {f[0]: f[1] for f in FIELDS}
     saved = read_saved()
     for key, val in changes.items():
@@ -131,7 +149,7 @@ def num(key, mult=1):
     return CFG[key] * mult
 
 
-# ---------- état partagé (boucle <-> interface) ----------
+# ---------- shared state (loop <-> web UI) ----------
 LOGS = collections.deque(maxlen=200)
 STATUS = {
     "started": time.time(),
@@ -207,7 +225,7 @@ def to_epoch(v):
         elif n > 1e9:
             e = n
         else:
-            e = time.time() + n  # secondes restantes
+            e = time.time() + n  # seconds remaining
     except (TypeError, ValueError):
         e = None
         if isinstance(v, str):
@@ -218,12 +236,12 @@ def to_epoch(v):
                 except ValueError:
                     pass
     if e is not None and not (time.time() - 86400 < e < time.time() + 8 * 86400):
-        return None  # pas plausible pour un port de 7 jours
+        return None  # not plausible for a 7-day port
     return e
 
 
 def parse_info(j):
-    """Heuristique: le format exact de la réponse n'est pas confirmé. -> (externe, interne, expiration)"""
+    """Heuristic: the exact response format is not confirmed. -> (external, internal, expiry)"""
     port = internal = exp = start = None
     for p, v in walk(j):
         key = p.split(".")[-1]
@@ -237,13 +255,13 @@ def parse_info(j):
             port = n
         if exp is None and re.search(r"expir|ttl|until", key):
             exp = to_epoch(v)
-        if start is None and key == "start_ts":  # format réel observé: {"data":{"epf":{"ext","int","start_ts"}}}
+        if start is None and key == "start_ts":  # actual format observed: {"data":{"epf":{"ext","int","start_ts"}}}
             try:
                 start = float(v)
             except (TypeError, ValueError):
                 pass
     if exp is None and start and start > 1e9:
-        exp = start + 7 * 86400  # un port éphémère dure 7 jours
+        exp = start + 7 * 86400  # an ephemeral port lasts 7 days
         if not (time.time() - 86400 < exp < time.time() + 8 * 86400):
             exp = None
     return port, internal, exp
@@ -278,13 +296,13 @@ def ensure_gluetun(port, dry):
     gt("PUT", "/v1/portforward", {"ports": [port]})
     after = gt_ports()
     if after != [port]:
-        raise RuntimeError(f"PUT accepté mais GET /v1/portforward renvoie {after} (attendu [{port}])")
-    log(f"Gluetun: port forwardé {ports} -> [{port}]")
+        raise RuntimeError(f"PUT accepted but GET /v1/portforward returns {after} (expected [{port}])")
+    log(f"Gluetun: forwarded port {ports} -> [{port}]")
     if CFG["GLUETUN_RESTART"]:
         gt("PUT", "/v1/vpn/status", {"status": "stopped"})
         time.sleep(3)
         gt("PUT", "/v1/vpn/status", {"status": "running"})
-        log("Gluetun: connexion VPN redémarrée")
+        log("Gluetun: VPN connection restarted")
     return True, f"Forwarding {port} (updated from {ports or 'nothing'})"
 
 
@@ -293,7 +311,7 @@ def qbit_session():
     url = CFG["QBIT_URL"]
     hdr = {"Referer": url}
     if CFG["QBIT_API_KEY"]:
-        # qBittorrent >= 5.2.0: Authorization: Bearer <clé>, pas de login/cookie du tout.
+        # qBittorrent >= 5.2.0: Authorization: Bearer <key>, no login or cookie at all.
         hdr["Authorization"] = f"Bearer {CFG['QBIT_API_KEY']}"
         opener = urllib.request.build_opener()
     else:
@@ -306,10 +324,10 @@ def qbit_session():
         )
         resp = opener.open(login, timeout=15)
         body = resp.read().strip()
-        # Anciennes versions: HTTP 200 + corps "Ok.". Versions récentes: HTTP 204, corps vide,
-        # succès marqué par le cookie SID (urlopen lève déjà une HTTPError sur 4xx/5xx).
+        # Older versions: HTTP 200 with body "Ok.". Newer versions: HTTP 204, empty body,
+        # success shown by the SID cookie (urlopen already raises HTTPError on 4xx/5xx).
         if body not in (b"", b"Ok.") or not any(c.name.startswith("QBT_SID") for c in cj):
-            raise RuntimeError(f"login qBittorrent refusé (HTTP {resp.status}, corps={body[:50]!r})")
+            raise RuntimeError(f"qBittorrent login rejected (HTTP {resp.status}, body={body[:50]!r})")
     return opener, hdr
 
 
@@ -329,12 +347,12 @@ def ensure_qbit(port, dry):
         hdr,
     )
     opener.open(setp, timeout=15).read()
-    log(f"qBittorrent: port d'écoute {cur.get('listen_port')} -> {port}")
+    log(f"qBittorrent: listen port {cur.get('listen_port')} -> {port}")
     return True, f"Listening on {port} (updated from {cur.get('listen_port')})"
 
 
 def guarded(name, fn, port, dry):
-    """Un échec met ce composant en pause (évite de marteler, et le ban de qBit après des logins ratés)."""
+    """A failure pauses this component (avoids hammering, and qBittorrent's ban after failed logins)."""
     st = STATUS[name]
     if not CFG["GLUETUN_URL" if name == "gluetun" else "QBIT_URL"]:
         st.update(ok=None, msg="Not configured", at=None)
@@ -346,12 +364,12 @@ def guarded(name, fn, port, dry):
         st.update(ok=ok, msg=msg, at=time.time())
     except Exception as e:
         delay = num("RETRY_DELAY_MINUTES", 60)
-        log(f"ERREUR {name}: {redact(str(e))} (pause {delay / 60:.0f} min)")
+        log(f"ERROR {name}: {redact(str(e))} (pausing {delay / 60:.0f} min)")
         retry_at[name] = time.time() + delay
         st.update(ok=False, msg=f"{redact(str(e))}, retrying in {delay / 60:.0f} min", at=time.time())
 
 
-# ---------- logique Windscribe ----------
+# ---------- Windscribe logic ----------
 def load_state():
     try:
         with open(STATE) as f:
@@ -366,7 +384,7 @@ def save_state(s):
         with open(STATE, "w") as f:
             json.dump(s, f)
     except OSError as e:
-        log(f"État non sauvegardé: {e}")
+        log(f"State not saved: {e}")
 
 
 def publish(port, internal, exp, state):
@@ -383,13 +401,13 @@ def publish(port, internal, exp, state):
 
 
 def ws_cycle(force, dry):
-    """Lit le port; le renouvelle si nécessaire. -> (port, secondes avant le prochain appel Windscribe)"""
+    """Read the port and renew it if needed. -> (port, seconds until the next Windscribe call)"""
     check, margin = num("CHECK_EVERY_HOURS", 3600), num("RENEW_MARGIN_HOURS", 3600)
     port, internal, exp = parse_info(ws("GET"))
     state = load_state()
     due = force or port is None
     if not due and internal is not None and internal != port:
-        log(f"Port non matching ({port} -> {internal}): renouvellement nécessaire")
+        log(f"Port not matching ({port} -> {internal}): renewal needed")
         due = True
     if not due:
         if exp:
@@ -397,29 +415,29 @@ def ws_cycle(force, dry):
         else:
             due = time.time() - state.get("renewed", 0) > num("RENEW_EVERY_DAYS", 86400)
     if due and dry:
-        log("Renouvellement nécessaire (mode check: aucune modification)")
+        log("Renewal needed (check mode: nothing changed)")
     elif due:
-        log("Renouvellement du port…")
+        log("Renewing port...")
         if port:
             ws("DELETE", {"id": port})
             time.sleep(3)
-        ws("POST")  # corps sans « port » = port matching
+        ws("POST")  # body without "port" = matching port
         time.sleep(3)
         port, internal, exp = parse_info(ws("GET"))
         if not port:
-            raise RuntimeError("Port introuvable dans la réponse (voir les logs ci-dessus)")
+            raise RuntimeError("No port in the response (see the log above)")
         if internal is not None and internal != port:
-            raise RuntimeError(f"Le nouveau port n'est pas matching ({port} -> {internal})")
+            raise RuntimeError(f"The new port is not matching ({port} -> {internal})")
         state["renewed"] = time.time()
         save_state(state)
     publish(port, internal, exp, state)
-    log(f"Port actif: {port}" + (f", expire dans {(exp - time.time()) / 3600:.1f} h" if exp else ""))
+    log(f"Active port: {port}" + (f", expires in {(exp - time.time()) / 3600:.1f} h" if exp else ""))
     if exp and not dry:
         return port, min(check, max(600, exp - margin - time.time()))
     return port, check
 
 
-# ---------- interface web ----------
+# ---------- web UI ----------
 def public_config():
     with CFG_LOCK:
         out = []
@@ -427,7 +445,7 @@ def public_config():
             item = {"key": key, "kind": kind, "group": group, "label": label, "hint": hint,
                     "source": SOURCE.get(key)}
             if kind == "secret":
-                item["set"] = bool(CFG.get(key))  # jamais renvoyé au navigateur
+                item["set"] = bool(CFG.get(key))  # never sent back to the browser
             else:
                 item["value"] = CFG.get(key)
             if key in CHOICES:
@@ -491,7 +509,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return
-        # JSON obligatoire: un autre site ne peut pas envoyer ce type de requête sans preflight CORS.
+        # JSON required: another site cannot send this kind of request without a CORS preflight.
         if not self.headers.get("Content-Type", "").startswith("application/json"):
             return self.reply(415, {"error": "expected application/json"})
         try:
@@ -507,7 +525,7 @@ class Handler(BaseHTTPRequestHandler):
                 save_config(body)
             except (ValueError, OSError) as e:
                 return self.reply(400, {"error": str(e)})
-            log("Réglages enregistrés depuis l'interface")
+            log("Settings saved from the web UI")
             for k in retry_at:
                 retry_at[k] = 0.0
             CHECK_NOW.set()
@@ -524,16 +542,16 @@ class Handler(BaseHTTPRequestHandler):
 def start_webui():
     srv = ThreadingHTTPServer(("0.0.0.0", WEBUI_PORT), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    log(f"Interface web sur le port {WEBUI_PORT}" + ("" if WEBUI_PASSWORD else " (sans mot de passe: WEBUI_PASSWORD recommandé)"))
+    log(f"Web UI on port {WEBUI_PORT}" + ("" if WEBUI_PASSWORD else " (no password: setting WEBUI_PASSWORD is recommended)"))
 
 
-# ---------- boucle ----------
+# ---------- main loop ----------
 def main():
     load_config()
     if WEBUI_PORT:
         start_webui()
     elif not CFG["WS_AUTH_HASH"]:
-        sys.exit("WS_AUTH_HASH manquant")
+        sys.exit("WS_AUTH_HASH is missing")
     port, next_ws, first = None, 0.0, True
     while True:
         WAKE.clear()
@@ -549,12 +567,12 @@ def main():
                                             msg="OK" if port else "No port in response", at=time.time())
             except Exception as e:
                 delay = num("RETRY_DELAY_MINUTES", 60)
-                log(f"ERREUR Windscribe: {redact(str(e))} (nouvel essai dans {delay / 60:.0f} min)")
+                log(f"ERROR Windscribe: {redact(str(e))} (retrying in {delay / 60:.0f} min)")
                 next_ws = time.time() + delay
                 STATUS["windscribe"].update(ok=False, msg=redact(str(e)), at=time.time())
             STATUS["next_check"] = next_ws
             first = False
-        if port:  # idempotent: corrige aussi après un redémarrage de Gluetun ou de qBit
+        if port:  # idempotent: also fixes things after a Gluetun or qBittorrent restart
             guarded("gluetun", ensure_gluetun, port, dry)
             guarded("qbit", ensure_qbit, port, dry)
         if CFG["MODE"] == "once" or (dry and not WEBUI_PORT):

@@ -8,6 +8,18 @@ Keeps a Windscribe ephemeral port-forward alive and in sync with Gluetun and qBi
 - Small web UI: current port, countdowns to expiry and renewal, sync status, and settings.
 - Python stdlib only: runs in `python:3-alpine` with nothing to install.
 
+## Getting `WS_AUTH_HASH`
+
+The script uses your Windscribe web session, so it needs the session auth hash of a logged-in windscribe.com session.
+
+1. Open a **private / incognito window** and log in at https://windscribe.com.
+2. Open the developer tools (F12) and go to the **Network** tab.
+3. Open the Port Forwarding page of your account (ephemeral port section) and find a request to `api.windscribe.com/EphPortForwarding`.
+4. Copy the value after `Bearer ` in its `Authorization` header. It is also sent as `session_auth_hash` in the body of POST / DELETE requests, and you can find the same value in the site's cookies (Application / Storage tab).
+5. Close the private window **without logging out**. Logging out invalidates the session and the hash stops working.
+
+Why a private window: the session stays separate from your everyday browser, so logging out or clearing cookies there won't break the script. Treat the hash like a password; it gives access to your Windscribe account. If the script starts failing with an auth error, repeat these steps to get a new hash.
+
 ## Setup
 
 A multi-arch image (amd64, arm64) is published to `ghcr.io/sloodmx/windscribe-port-renew`.
