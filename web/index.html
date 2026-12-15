@@ -111,8 +111,26 @@
   button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
   button.danger:hover { opacity: .9; }
 
-  details summary { padding: 12px 20px; cursor: pointer; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-  pre { margin: 0; padding: 14px 20px; border-top: 1px solid var(--border); font: 12px/1.6 var(--mono); color: var(--muted); max-height: 320px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .log { max-height: 560px; overflow: auto; padding: 16px 0 4px; }
+  .log:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
+  .log h3 { margin: 0; padding: 4px 20px 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .log ol { list-style: none; margin: 0; padding: 0; }
+  .log ol.cards { padding: 0 20px 12px; display: grid; gap: 12px; }
+  .card { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; min-width: 0; }
+  .ok { --c: var(--ok); } .warn { --c: var(--warn); } .error { --c: var(--bad); } .info { --c: var(--muted); }
+  .card-head { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 0 12px; align-items: center; }
+  .card-head .title { font-weight: 600; overflow-wrap: anywhere; }
+  .log time { font: 12px/24px var(--mono); color: var(--muted); white-space: nowrap; }
+  .log b { font: 600 13px var(--mono); }
+  .icon {
+    width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; flex: none;
+    color: var(--c); background: color-mix(in srgb, var(--c) 15%, var(--surface));
+  }
+  .icon svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .log ol.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+  .steps li { display: flex; gap: 9px; font-size: 13px; line-height: 1.35; }
+  .steps small { display: block; font-size: 12px; color: var(--c); }
+  .log .none { margin: 0; padding: 24px 20px; color: var(--muted); text-align: center; }
 
   @media (max-width: 680px) {
     .overview { grid-template-columns: 1fr; }
@@ -121,6 +139,7 @@
     .field label { padding-top: 0; }
     .rows > div { grid-template-columns: 1fr auto; }
     .rows .msg { grid-column: 1 / -1; grid-row: 2; }
+    .log ol.steps { grid-template-columns: 1fr 1fr; }
   }
 </style>
 </head>
@@ -165,10 +184,8 @@
     </section>
 
     <section>
-      <details>
-        <summary>Recent log</summary>
-        <pre id="log"></pre>
-      </details>
+      <div class="section-head" id="log-head">Activity</div>
+      <div class="log" id="log" tabindex="0" role="region" aria-label="Activity log"></div>
     </section>
   </div>
 
@@ -283,11 +300,179 @@ function render() {
     match.classList.add("bad");
   } else match.textContent = "Matching: external and internal port are the same";
 
-  const log = $("log");
-  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 20;
-  log.textContent = s.log.join("\n");
-  if (atBottom) log.scrollTop = log.scrollHeight;
+  renderLog();
   tick();
+}
+
+const SOURCES = { app: "App", windscribe: "Windscribe", gluetun: "Gluetun", qbit: "qBittorrent", webui: "Web UI" };
+const LEVELS = { info: "Info", ok: "Success", warn: "Warning", error: "Error" };
+const ICONS = {
+  info: "M8 7.5v4M8 4.5v.01",
+  ok: "M3.5 8.5l3 3 6-7",
+  warn: "M8 3.5v5.5M8 12v.01",
+  error: "M4.5 4.5l7 7M11.5 4.5l-7 7",
+};
+const RANK = ["info", "ok", "warn", "error"];
+let logDrawn = "";
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag);
+  if (cls) n.className = cls;
+  if (text != null) n.textContent = text;
+  return n;
+}
+
+function dayText(d) {
+  const t = new Date(now() * 1000), y = new Date(t);
+  y.setDate(t.getDate() - 1);
+  if (d.toDateString() === t.toDateString()) return "Today";
+  if (d.toDateString() === y.toDateString()) return "Yesterday";
+  return d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
+}
+
+function icon(level) {
+  const box = el("span", "icon " + level);
+  box.title = LEVELS[level];
+  box.setAttribute("role", "img");
+  box.setAttribute("aria-label", LEVELS[level]);
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", ICONS[level]);
+  svg.appendChild(path);
+  box.appendChild(svg);
+  return box;
+}
+
+function rich(node, msg) {  // port numbers in bold, arrows drawn
+  msg.replaceAll(" -> ", " → ").split(/\b(\d{4,5})\b/)
+    .forEach((part, i) => node.append(i % 2 ? el("b", "", part) : part));
+  return node;
+}
+
+function timeEl(ts) {
+  const d = new Date(ts * 1000);
+  const t = el("time", "", d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }));
+  t.dateTime = d.toISOString();
+  t.title = d.toLocaleString();
+  return t;
+}
+
+// One card per loop pass; entries logged outside a pass (web UI) get their own.
+function toCards(events) {
+  const cards = new Map();
+  for (const e of events) {
+    const id = e.run ? e.run.id : e.id;
+    if (!cards.has(id)) cards.set(id, { id, run: e.run, at: e.at, level: "info", events: [] });
+    const c = cards.get(id);
+    c.events.push(e);
+    if (RANK.indexOf(e.level) > RANK.indexOf(c.level)) c.level = e.level;
+  }
+  for (const c of cards.values())
+    if (c.run && c.level !== "error" && [c.run.gluetun, c.run.qbit].includes("mismatch")) c.level = "warn";
+  return [...cards.values()].reverse();
+}
+
+function shortError(c, src) {
+  const e = c.events.find((x) => x.level === "error" && x.src === src);
+  const code = e && e.text.match(/HTTP (?:Error )?(\d{3})/);
+  return code ? `HTTP ${code[1]}` : "failed";
+}
+
+function cardText(c) {
+  const r = c.run, e = c.events[0];
+  if (!r) return e.title ? [e.title, e.text] : [e.text, SOURCES[e.src] || e.src];
+  const errors = c.events.filter((x) => x.level === "error");
+  if (r.kind === "renew") {
+    const last = c.events[c.events.length - 1].at;
+    const title = !r.create && !r.done && r.delete !== "error" ? "Renewing port…"
+      : r.create !== "ok" ? "Renewal failed"
+      : r.old && r.old !== r.port ? `Port renewed: ${r.old} -> ${r.port}` : `Port renewed: ${r.port}`;
+    const sub = [r.reason];
+    if (r.done) sub.push(`${Math.max(1, Math.round(last - c.at))} s`);
+    if (errors.length) sub.push(`${errors.length} error${errors.length > 1 ? "s" : ""}`);
+    return [title, sub.join(" · ")];
+  }
+  const used = [r.gluetun, r.qbit].filter((x) => x && x !== "off");
+  const synced = r.done && used.length && used.every((x) => x === "ok" || x === "unchanged");
+  if (r.kind === "sync") return [synced ? "Port re-applied" : "Sync problem", r.port ? `Active port ${r.port}` : "Gluetun / qBittorrent"];
+  if (r.read === "error") return ["Check failed", errors.length ? errors[0].text : "Windscribe"];
+  if (!r.read) return ["Checking port…", "Windscribe"];
+  const warn = c.events.find((x) => x.level === "warn");
+  if (warn) return ["Port checked", warn.text];
+  return ["Port checked", `Active port ${r.port}` + (synced ? ", everything in sync" : "")];
+}
+
+const STEP = {  // state -> [level, text]
+  ok: ["ok", "synced"], unchanged: ["ok", "already in sync"], mismatch: ["warn", "different port"],
+  paused: ["warn", "paused after an error"],
+};
+
+function stepList(c) {
+  const r = c.run, out = [], renew = r.kind === "renew";
+  const step = (x, src) => x === "error" ? ["error", shortError(c, src)] : STEP[x] || none;
+  const none = r.done ? ["info", "not done"] : ["info", "pending"];
+  if (renew) {
+    if (r.old) out.push(["Old port", r.delete === "ok" ? ["ok", r.create === "ok" ? "deleted" : "deletion sent"] : step(r.delete, "windscribe")]);
+    out.push(["New port", r.create === "ok" ? ["ok", String(r.port)] : step(r.create, "windscribe")]);
+  }
+  const services = [["Gluetun", r.gluetun, "gluetun"], ["qBittorrent", r.qbit, "qbit"]].filter(([, x]) => x !== "off");
+  // A routine check with nothing to report stays on two lines.
+  if (renew || services.some(([, x]) => x && x !== "unchanged"))
+    for (const [name, x, src] of services) {
+      const kept = renew && r.create === "error" && (x === "ok" || x === "unchanged");
+      out.push([name, kept ? ["info", "previous port kept"] : step(x, src)]);
+    }
+  return out;
+}
+
+function cardEl(c) {
+  const li = el("li", "card"), head = el("div", "card-head"), main = el("div");
+  const [title, sub] = cardText(c);
+  main.append(rich(el("div", "title"), title), rich(el("div", "sub"), sub));
+  head.append(icon(c.level), main, timeEl(c.at));
+  li.appendChild(head);
+  if (!c.run) return li;
+
+  // Full error messages on hover; they are also in the Sync section and docker logs.
+  li.title = c.events.filter((e) => e.level === "error").map((e) => e.text).join("\n");
+  const steps = stepList(c);
+  if (steps.length) {
+    const ol = el("ol", "steps");
+    for (const [name, [level, text]] of steps) {
+      const s = el("li", level), label = el("div", "", name);
+      label.appendChild(el("small", "", text));
+      s.append(icon(level), label);
+      ol.appendChild(s);
+    }
+    li.appendChild(ol);
+  }
+  return li;
+}
+
+function renderLog() {
+  // Redraw only when something changed, to keep text selection.
+  const key = JSON.stringify([status.started, new Date(now() * 1000).toDateString(), status.log]);
+  if (key === logDrawn) return;
+  logDrawn = key;
+
+  const root = $("log"), cards = toCards(status.log), top = root.scrollTop;
+  root.textContent = "";
+  $("log-head").textContent = "Activity";
+  if (!cards.length) root.appendChild(el("p", "none", "No activity yet"));
+  let day = null, list = null;
+  for (const c of cards) {
+    const d = dayText(new Date(c.at * 1000));
+    if (d !== day) {
+      if (day === null) $("log-head").textContent = `Activity · ${d}`;
+      else root.appendChild(el("h3", "", d));
+      day = d;
+      list = el("ol", "cards");
+      root.appendChild(list);
+    }
+    list.appendChild(cardEl(c));
+  }
+  root.scrollTop = top;
 }
 
 async function api(path, body) {
