@@ -103,7 +103,7 @@ Tags: `latest` (main branch), `X.Y.Z` (git tags `vX.Y.Z`), `sha-<commit>`.
 
 ## Web UI
 
-Open `http://<host>:8787`. The Status tab shows the forwarded port, time until it expires and until the next renewal, the Gluetun / qBittorrent sync status and a recent log. Every setting below can be edited in the Settings tab.
+Open `http://<host>:8787`. The Status tab shows the forwarded port, time until it expires and until the next renewal, the Gluetun / qBittorrent sync status and an activity log: one card per check or renewal, showing each step. Full details, including the raw Windscribe responses, are in `docker logs`. Every setting below can be edited in the Settings tab.
 
 - Settings saved in the UI are stored in `/data/config.json` and take priority over environment variables.
 - Secrets (auth hash, API keys, password) are never sent back to the browser; leave a field empty to keep its value.

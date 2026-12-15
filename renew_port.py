@@ -34,6 +34,7 @@ import hashlib
 import hmac
 import http.cookiejar
 import http.cookies
+import itertools
 import json
 import os
 import re
@@ -153,6 +154,21 @@ def num(key, mult=1):
 
 # ---------- shared state (loop <-> web UI) ----------
 LOGS = collections.deque(maxlen=200)
+LOG_IDS = itertools.count(1)
+RUN = threading.local()  # .cur = the loop pass being logged; unset in web UI threads
+
+
+def new_run(kind):
+    """One pass of the main loop: the web UI shows its log entries as a single card.
+
+    Step values: None (not reached), ok, unchanged, mismatch, paused, off, error.
+    Every key is set up front: web UI threads serialize this dict while the loop updates it.
+    """
+    RUN.cur = {"id": next(LOG_IDS), "kind": kind, "reason": "", "old": None, "port": None, "done": False,
+               "read": None, "delete": None, "create": None, "gluetun": None, "qbit": None}
+    return RUN.cur
+
+
 STATUS = {
     "started": time.time(),
     "port": None, "internal": None, "expires": None, "renew_at": None,
@@ -171,10 +187,17 @@ MANUAL_GAP = {"check": 30, "renew": 300}
 LAST_MANUAL = {"check": 0.0, "renew": 0.0}
 
 
-def log(msg):
-    line = f"{datetime.now():%Y-%m-%d %H:%M:%S} {msg}"
-    LOGS.append(line)
-    print(line, flush=True)
+def log(msg, level="info", src="app", text=None, title=None, ui=True):
+    """Print a plain line to stdout and keep a structured entry for the web UI.
+
+    level: info, ok, warn, error. src: app, windscribe, gluetun, qbit, webui.
+    text / title: wording for the web UI. ui=False: stdout only.
+    """
+    now = time.time()
+    if ui:
+        LOGS.append({"id": next(LOG_IDS), "at": now, "level": level, "src": src,
+                     "title": title, "text": text or msg, "run": getattr(RUN, "cur", None)})
+    print(f"{datetime.fromtimestamp(now):%Y-%m-%d %H:%M:%S} {msg}", flush=True)
 
 
 def redact(txt):
@@ -206,7 +229,7 @@ def ws(method, extra=None):
             txt = r.read().decode(errors="replace")
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"Windscribe {method} HTTP {e.code}: {redact(e.read().decode(errors='replace')).strip()[:300]}")
-    log(f"Windscribe {method} -> {redact(txt)[:800]}")
+    log(f"Windscribe {method} -> {redact(txt)[:800]}", ui=False)
     try:
         return json.loads(txt)
     except ValueError:
@@ -308,12 +331,13 @@ def ensure_gluetun(port, dry):
     after = gt_ports()
     if after != [port]:
         raise RuntimeError(f"PUT accepted but GET /v1/portforward returns {after} (expected [{port}])")
-    log(f"Gluetun: forwarded port {ports} -> [{port}]")
+    log(f"Gluetun: forwarded port {ports} -> [{port}]", "ok", "gluetun",
+        text=f"Forwarded port {', '.join(map(str, ports)) or 'none'} -> {port}")
     if CFG["GLUETUN_RESTART"]:
         gt("PUT", "/v1/vpn/status", {"status": "stopped"})
         time.sleep(3)
         gt("PUT", "/v1/vpn/status", {"status": "running"})
-        log("Gluetun: VPN connection restarted")
+        log("Gluetun: VPN connection restarted", "ok", "gluetun", text="VPN connection restarted")
     return True, f"Forwarding {port} (updated from {ports or 'nothing'})"
 
 
@@ -358,24 +382,30 @@ def ensure_qbit(port, dry):
         hdr,
     )
     opener.open(setp, timeout=15).read()
-    log(f"qBittorrent: listen port {cur.get('listen_port')} -> {port}")
+    log(f"qBittorrent: listen port {cur.get('listen_port')} -> {port}", "ok", "qbit",
+        text=f"Listen port {cur.get('listen_port')} -> {port}")
     return True, f"Listening on {port} (updated from {cur.get('listen_port')})"
 
 
 def guarded(name, fn, port, dry):
     """A failure pauses this component (avoids hammering, and qBittorrent's ban after failed logins)."""
-    st = STATUS[name]
+    st, run = STATUS[name], RUN.cur
     if not CFG["GLUETUN_URL" if name == "gluetun" else "QBIT_URL"]:
         st.update(ok=None, msg="Not configured", at=None)
+        run[name] = "off"
         return
     if time.time() < retry_at[name]:
+        run[name] = "paused"
         return
     try:
         ok, msg = fn(port, dry)
+        run[name] = "mismatch" if not ok else "ok" if "(updated from" in msg else "unchanged"
         st.update(ok=ok, msg=msg, at=time.time())
     except Exception as e:
         delay = num("RETRY_DELAY_MINUTES", 60)
-        log(f"ERROR {name}: {redact(str(e))} (pausing {delay / 60:.0f} min)")
+        run[name] = "error"
+        log(f"ERROR {name}: {redact(str(e))} (pausing {delay / 60:.0f} min)", "error", name,
+            text=f"{redact(str(e))} (pausing {delay / 60:.0f} min)")
         retry_at[name] = time.time() + delay
         st.update(ok=False, msg=f"{redact(str(e))}, retrying in {delay / 60:.0f} min", at=time.time())
 
@@ -395,7 +425,7 @@ def save_state(s):
         with open(STATE, "w") as f:
             json.dump(s, f)
     except OSError as e:
-        log(f"State not saved: {e}")
+        log(f"State not saved: {e}", "error")
 
 
 def publish(port, internal, exp, state):
@@ -412,25 +442,35 @@ def publish(port, internal, exp, state):
 
 
 def ws_cycle(force, dry):
-    """Read the port and renew it if needed. -> (port, seconds until the next Windscribe call)"""
+    """Read the port and renew it if needed. -> (port, seconds until the next Windscribe call)
+
+    force: reason for an unconditional renewal, or "".
+    """
+    run = RUN.cur
     check, margin = num("CHECK_EVERY_HOURS", 3600), num("RENEW_MARGIN_HOURS", 3600)
     port, internal, exp = parse_info(ws("GET"))
+    run.update(read="ok", port=port)
     state = load_state()
-    due = force or port is None
+    reason = force or ("No active port" if port is None else "")
+    due = bool(reason)
     if not due and internal is not None and internal != port:
-        log(f"Port not matching ({port} -> {internal}): renewal needed")
-        due = True
+        log(f"Port not matching ({port} -> {internal}): renewal needed", "warn", "windscribe")
+        due, reason = True, "Port not matching"
     if not due:
         if exp:
             due = exp - time.time() < margin
+            reason = "Close to expiry"
         else:
             due = time.time() - state.get("renewed", 0) > num("RENEW_EVERY_DAYS", 86400)
+            reason = "Scheduled renewal"
     if due and dry:
-        log("Renewal needed (check mode: nothing changed)")
+        log("Renewal needed (check mode: nothing changed)", "warn", "windscribe")
     elif due:
-        log("Renewing port...")
+        run.update(kind="renew", reason=reason, old=port)
+        log("Renewing port...", src="windscribe")
         if port:
             ws("DELETE", {"id": port})
+            run["delete"] = "ok"
             time.sleep(3)
         ws("POST")  # body without "port" = matching port
         time.sleep(3)
@@ -439,10 +479,12 @@ def ws_cycle(force, dry):
             raise RuntimeError("No port in the response (see the log above)")
         if internal is not None and internal != port:
             raise RuntimeError(f"The new port is not matching ({port} -> {internal})")
+        run.update(create="ok", port=port)
         state["renewed"] = time.time()
         save_state(state)
     publish(port, internal, exp, state)
-    log(f"Active port: {port}" + (f", expires in {(exp - time.time()) / 3600:.1f} h" if exp else ""))
+    log(f"Active port: {port}" + (f", expires in {(exp - time.time()) / 3600:.1f} h" if exp else ""),
+        "ok" if port else "warn", "windscribe")
     if exp and not dry:
         return port, min(check, max(600, exp - margin - time.time()))
     return port, check
@@ -467,7 +509,7 @@ def public_config():
 
 def public_status():
     return {**STATUS, "now": time.time(), "mode": CFG["MODE"], "configured": bool(CFG["WS_AUTH_HASH"]),
-            "auth": bool(WEBUI_PASSWORD), "log": list(LOGS)[-60:]}
+            "auth": bool(WEBUI_PASSWORD), "log": list(LOGS)[-100:]}
 
 
 # ---------- login sessions ----------
@@ -504,7 +546,7 @@ def save_sessions():
             json.dump(SESSIONS, f)
         os.replace(tmp, SESSIONS_PATH)
     except OSError as e:
-        log(f"Sessions not saved: {e}")
+        log(f"Sessions not saved: {e}", "error", "webui")
 
 
 def new_session():
@@ -596,13 +638,14 @@ class Handler(BaseHTTPRequestHandler):
         pw = body.get("password") if isinstance(body, dict) else None
         if isinstance(pw, str) and hmac.compare_digest(pw.encode(), WEBUI_PASSWORD.encode()):
             FAILS.pop(ip, None)
-            log(f"Web UI: login from {ip}")
+            log(f"Web UI: login from {ip}", ui=False)
             return self.reply(200, {"ok": True}, headers={"Set-Cookie": self.cookie(new_session(), SESSION_TTL)})
         time.sleep(1)
         count += 1
         if count >= MAX_FAILS:
             FAILS[ip] = [0, time.time() + LOCKOUT]
-            log(f"Web UI: {MAX_FAILS} failed logins from {ip}, locked for {LOCKOUT // 60} min")
+            log(f"Web UI: {MAX_FAILS} failed logins from {ip}, locked for {LOCKOUT // 60} min", "warn", "webui",
+                text=f"{MAX_FAILS} failed logins from {ip}, locked for {LOCKOUT // 60} min")
             return self.reply(429, {"error": f"Too many attempts. Try again in {LOCKOUT // 60} min."})
         FAILS[ip] = [count, 0.0]
         self.reply(401, {"error": "Wrong password"})
@@ -633,7 +676,7 @@ class Handler(BaseHTTPRequestHandler):
                 save_config(body)
             except (ValueError, OSError) as e:
                 return self.reply(400, {"error": str(e)})
-            log("Settings saved from the web UI")
+            log("Settings saved from the web UI", ui=False)
             for k in retry_at:
                 retry_at[k] = 0.0
             CHECK_NOW.set()
@@ -650,7 +693,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(429, {"error": f"Please wait {int(wait) + 1} s before trying again"})
             LAST_MANUAL[action] = time.time()
             if action == "renew":
-                log("Manual renewal requested from the web UI")
+                log("Manual renewal requested from the web UI", ui=False)
                 STATUS["renewing"] = True
                 RENEW_NOW.set()
             CHECK_NOW.set()
@@ -664,7 +707,9 @@ def start_webui():
     load_sessions()
     srv = ThreadingHTTPServer(("0.0.0.0", WEBUI_PORT), Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    log(f"Web UI on port {WEBUI_PORT}" + ("" if WEBUI_PASSWORD else " (no password: setting WEBUI_PASSWORD is recommended)"))
+    log(f"Web UI on port {WEBUI_PORT}" + ("" if WEBUI_PASSWORD else " (no password: setting WEBUI_PASSWORD is recommended)"),
+        "ok" if WEBUI_PASSWORD else "warn", "webui", title="Startup",
+        text=f"Web UI on port {WEBUI_PORT}" if WEBUI_PASSWORD else "No password set")
 
 
 # ---------- main loop ----------
@@ -678,23 +723,30 @@ def main():
     while True:
         WAKE.clear()
         dry = CFG["MODE"] == "check"
+        run = new_run("sync")
         if not CFG["WS_AUTH_HASH"]:
             STATUS["windscribe"].update(ok=False, msg="Session auth hash not set", at=None)
         elif time.time() >= next_ws or CHECK_NOW.is_set():
             CHECK_NOW.clear()
+            run["kind"] = "check"
             manual = RENEW_NOW.is_set() and not dry
             RENEW_NOW.clear()
             if manual:
                 for k in retry_at:  # push the new port right away
                     retry_at[k] = 0.0
             try:
-                port, wait = ws_cycle((FORCE and first and not dry) or manual, dry)
+                force = "Manual request" if manual else "FORCE_RENEW" if FORCE and first and not dry else ""
+                port, wait = ws_cycle(force, dry)
                 next_ws = time.time() + wait
                 STATUS["windscribe"].update(ok=port is not None,
                                             msg="OK" if port else "No port in response", at=time.time())
             except Exception as e:
                 delay = num("RETRY_DELAY_MINUTES", 60)
-                log(f"ERROR Windscribe: {redact(str(e))} (retrying in {delay / 60:.0f} min)")
+                failed = ("read" if run["kind"] == "check" else
+                          "delete" if run["old"] and not run["delete"] else "create")
+                run[failed] = "error"
+                log(f"ERROR Windscribe: {redact(str(e))} (retrying in {delay / 60:.0f} min)", "error", "windscribe",
+                    text=f"{redact(str(e))} (retrying in {delay / 60:.0f} min)")
                 next_ws = time.time() + delay
                 STATUS["windscribe"].update(ok=False, msg=redact(str(e)), at=time.time())
             STATUS["next_check"] = next_ws
@@ -703,6 +755,7 @@ def main():
         if port:  # idempotent: also fixes things after a Gluetun or qBittorrent restart
             guarded("gluetun", ensure_gluetun, port, dry)
             guarded("qbit", ensure_qbit, port, dry)
+        run["done"] = True
         if CFG["MODE"] == "once" or (dry and not WEBUI_PORT):
             break
         poll = num("LOCAL_POLL_SECONDS")
