@@ -111,8 +111,9 @@
   button.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
   button.danger:hover { opacity: .9; }
 
-  .log { max-height: 560px; overflow: auto; padding: 16px 0 4px; }
-  .log:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
+  .log { padding: 16px 0 4px; }
+  .log-more { display: block; margin: 0 auto 16px; font-size: 13px; }
+  .log-more[hidden] { display: none; }
   .log h3 { margin: 0; padding: 4px 20px 10px; font-size: 12px; font-weight: 600; color: var(--muted); }
   .log ol { list-style: none; margin: 0; padding: 0; }
   .log ol.cards { padding: 0 20px 12px; display: grid; gap: 12px; }
@@ -185,7 +186,8 @@
 
     <section>
       <div class="section-head" id="log-head">Activity</div>
-      <div class="log" id="log" tabindex="0" role="region" aria-label="Activity log"></div>
+      <div class="log" id="log"></div>
+      <button class="log-more" id="log-more" type="button" hidden>Show more</button>
     </section>
   </div>
 
@@ -313,7 +315,7 @@ const ICONS = {
   error: "M4.5 4.5l7 7M11.5 4.5l-7 7",
 };
 const RANK = ["info", "ok", "warn", "error"];
-let logDrawn = "";
+let logDrawn = "", logShown = 5;  // cards on screen; "Show more" adds 10
 
 function el(tag, cls, text) {
   const n = document.createElement(tag);
@@ -452,16 +454,16 @@ function cardEl(c) {
 
 function renderLog() {
   // Redraw only when something changed, to keep text selection.
-  const key = JSON.stringify([status.started, new Date(now() * 1000).toDateString(), status.log]);
+  const key = JSON.stringify([status.started, logShown, new Date(now() * 1000).toDateString(), status.log]);
   if (key === logDrawn) return;
   logDrawn = key;
 
-  const root = $("log"), cards = toCards(status.log), top = root.scrollTop;
+  const root = $("log"), cards = toCards(status.log);
   root.textContent = "";
   $("log-head").textContent = "Activity";
   if (!cards.length) root.appendChild(el("p", "none", "No activity yet"));
   let day = null, list = null;
-  for (const c of cards) {
+  for (const c of cards.slice(0, logShown)) {
     const d = dayText(new Date(c.at * 1000));
     if (d !== day) {
       if (day === null) $("log-head").textContent = `Activity · ${d}`;
@@ -472,8 +474,10 @@ function renderLog() {
     }
     list.appendChild(cardEl(c));
   }
-  root.scrollTop = top;
+  $("log-more").hidden = cards.length <= logShown;
 }
+
+$("log-more").addEventListener("click", () => { logShown += 10; renderLog(); });
 
 async function api(path, body) {
   const opt = body === undefined ? {} :
